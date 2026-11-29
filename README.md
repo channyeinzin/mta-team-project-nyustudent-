@@ -112,7 +112,7 @@ Go to **http://localhost:5173**, then tap the GPS button next to **From**, or ty
 
 **Enable taxi estimates and routed walking directions:**
 
-Get a free key at https://openrouteservice.org/dev/#/signup, then set it in terminal 1 before starting the backend:
+Get a free key at https://account.heigit.org/, then set it in terminal 1 before starting the backend:
 
 ```bash
 export ORS_API_KEY=your_key_here
