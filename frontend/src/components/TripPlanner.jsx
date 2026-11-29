@@ -64,7 +64,7 @@ function TripOption({ option, from, to, statusFor, alertColors }) {
 
 // The page's main box: From and To. App.jsx owns the two stations, so it can also
 // show the From station's trains and highlight it on the map.
-export default function TripPlanner({ from, to, onFromChange, onToChange, routeColors, isSavedTrip, onToggleTrip, myLocation, statusFor, alertColors }) {
+export default function TripPlanner({ streetRoute, onStreetRoute, from, to, onFromChange, onToChange, routeColors, isSavedTrip, onToggleTrip, myLocation, statusFor, alertColors }) {
   const nearest = myLocation.nearby[0] ?? null; // the station closest to you (when location is on)
   const [result, setResult] = useState(null);
   const [comparison, setComparison] = useState(null);
@@ -105,6 +105,18 @@ export default function TripPlanner({ from, to, onFromChange, onToChange, routeC
       active = false;
     };
   }, [from, to]);
+
+  function routeButton(mode, coordinates) {
+    if (!coordinates || coordinates.length < 2) return null;
+    const selected = streetRoute?.mode === mode;
+    return (
+      <button type="button" aria-pressed={selected}
+        className="mt-2 rounded-lg border border-gray-300 px-3 py-1.5 font-semibold"
+        onClick={() => onStreetRoute(selected ? null : { mode, coordinates })}>
+        {selected ? "Hide" : "Show"} {mode} route
+      </button>
+    );
+  }
 
   // GPS button: start from the station closest to you (turns location on if needed;
   // App.jsx fills From in once the closest station is found).
@@ -195,13 +207,25 @@ export default function TripPlanner({ from, to, onFromChange, onToChange, routeC
         </div>
       )}
 
-      {/* Or skip the train: how far it is on foot. */}
-      {walking?.available && !result?.walk && (
-        <p className="mt-3 flex items-center gap-1.5 rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600">
-          <Footprints size={14} className="shrink-0" />
-          Or walk: {walking.distance_miles} mi · about {Math.round(walking.total_eta_min)} min
-          {walking.estimate_only && <span className="text-xs text-gray-400">(estimate)</span>}
-        </p>
+      {walking?.available && (
+        <div className="mt-3 rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600">
+          <p className="font-semibold">Walking</p>
+          <p>{walking.distance_miles} mi · about {Math.round(walking.total_eta_min)} min · Free</p>
+          {walking.estimate_only && <p className="text-xs">Estimated from distance. Walking directions unavailable.</p>}
+          {routeButton("walking", walking.coordinates)}
+          {walking.steps?.length > 0 && (
+            <details className="mt-2">
+              <summary className="cursor-pointer font-semibold">Walking directions</summary>
+              <ol className="mt-2 list-decimal space-y-1 pl-5">
+                {walking.steps.map((step, index) => (
+                  <li key={index}>{step.instruction}
+                    {step.distance_m > 0 && <span> · {Math.round(step.distance_m)} m</span>}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+        </div>
       )}
       {taxi && (
         <div className="mt-3 rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600">
@@ -210,6 +234,10 @@ export default function TripPlanner({ from, to, onFromChange, onToChange, routeC
             <>
               <p>About {Math.round(taxi.total_eta_min)} min, including an assumed {taxi.pickup_assumption_min} min for pickup.</p>
               <p>Estimated meter fare: ${taxi.fare.min_usd.toFixed(2)}–${taxi.fare.max_usd.toFixed(2)}</p>
+              {routeButton("taxi", comparison.driving?.coordinates)}
+              {comparison.driving?.coordinates?.length > 1 && (
+                <p className="text-xs">Estimated route. Your driver may take a different route.</p>
+              )}
               <p className="text-xs">Excludes tips, tolls, congestion charges and special fares.</p>
             </>
           ) : (

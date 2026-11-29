@@ -132,7 +132,7 @@ function stationRadius(zoom) {
   return 2;
 }
 
-export default function SubwayMap({ selectedStation, onSelectStation, myLocation, journey, theme = "light" }) {
+export default function SubwayMap({ selectedStation, onSelectStation, myLocation, journey, streetRoute, theme = "light" }) {
   const mapDiv = useRef(null);         // the <div> the map is drawn into
   const map = useRef(null);            // the Leaflet map object
   const tiles = useRef(null);          // the background map, so dark mode can restyle it
@@ -336,7 +336,9 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       stationLayer.addTo(m);
 
       // Fit the whole subway system on screen, whatever the screen size.
-      m.fitBounds(L.latLngBounds(Object.values(stations.current)), { padding: [20, 20] });
+      if (!journeyLayer.getLayers().length) {
+        m.fitBounds(L.latLngBounds(Object.values(stations.current)), { padding: [20, 20] });
+      }
 
       // 3. The trains, on top. Refreshed every 10 seconds.
       trainLayer.addTo(m);
@@ -486,6 +488,22 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     const layer = layers.current.journeyLayer;
     if (!layer) return;
     layer.clearLayers();
+    if (streetRoute) {
+      const points = streetRoute.coordinates.map(([lon, lat]) => [lat, lon]);
+      const walking = streetRoute.mode === "walking";
+      const style = { interactive: false, lineCap: "round" };
+      L.polyline(points, { ...style, color: "#fff", weight: 9 }).addTo(layer);
+      const path = L.polyline(points, {
+        ...style, color: walking ? "#0369a1" : "#b45309", weight: 6,
+        dashArray: walking ? "4 7" : undefined,
+      }).addTo(layer);
+      for (const [point, label] of [[points[0], "Start"], [points.at(-1), "End"]]) {
+        L.circleMarker(point, { radius: 5, color: "#222", fillColor: "#fff", fillOpacity: 1 })
+          .bindTooltip(label, { permanent: true, direction: "top" }).addTo(layer);
+      }
+      map.current.stop().fitBounds(path.getBounds(), { padding: [36, 36], maxZoom: 17 });
+      return;
+    }
     if (!journey) return;
 
     for (const leg of journey) {
@@ -499,7 +517,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     }
     const all = journey.flatMap((leg) => leg.points);
     if (all.length > 1) map.current.flyToBounds(all, { padding: [60, 60], duration: 0.8 });
-  }, [journey]);
+  }, [journey, streetRoute]);
 
   // Full screen: the Escape key closes it.
   useEffect(() => {
@@ -530,6 +548,12 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
         >
           {fullScreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
         </button>
+
+        {streetRoute && (
+          <span className="absolute bottom-6 left-3 z-10 rounded bg-white px-2 py-1 text-xs shadow">
+            {streetRoute.mode === "walking" ? "Walking route" : "Estimated taxi route"}
+          </span>
+        )}
 
         {/* My location. Off: turn it on. On: fly back to me (after looking around).
             The ✕ underneath turns location off. */}

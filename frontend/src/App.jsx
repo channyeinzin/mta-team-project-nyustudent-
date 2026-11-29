@@ -46,8 +46,10 @@ export default function App() {
 
   // Once From and To are both set: the fastest route (Dijkstra), shown in the panel
   // and drawn on the map. undefined = no trip yet, null = still finding it.
+  const [streetRoute, setStreetRoute] = useState(null);
   const [fastest, setFastest] = useState(undefined);
   useEffect(() => {
+    setStreetRoute(null);
     if (!from || !to) {
       setFastest(undefined);
       return;
@@ -104,7 +106,8 @@ export default function App() {
             selectedStation={shown}
             onSelectStation={pickFromMap}
             myLocation={myLocation}
-            journey={fastest?.found ? fastest.legs : null}
+            streetRoute={streetRoute}
+            journey={!streetRoute && fastest?.found ? fastest.legs : null}
             theme={theme}
           />
         </div>
@@ -113,6 +116,8 @@ export default function App() {
             show below; with To too, the trips show. Saved and status stay folded away. */}
         <div className="space-y-4">
           <TripPlanner
+            streetRoute={streetRoute}
+            onStreetRoute={setStreetRoute}
             from={from}
             to={to}
             onFromChange={setFrom}

@@ -385,9 +385,6 @@ def compare_commute():
             1
         )
 
-        # Keep driving route coordinates internal.
-        driving.pop("coordinates", None)
-
     # --- Final comparison response ---
     return jsonify({
         "from": start,
