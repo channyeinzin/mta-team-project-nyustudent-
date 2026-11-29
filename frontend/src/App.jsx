@@ -16,7 +16,6 @@ import StatusDashboard from "./components/StatusDashboard.jsx";
 import SubwayMap from "./components/SubwayMap.jsx";
 import TripPlanner from "./components/TripPlanner.jsx";
 import Collapsible from "./components/Collapsible.jsx";
-import FastestRoute from "./components/FastestRoute.jsx";
 import WeatherCard from "./components/WeatherCard.jsx";
 
 export default function App() {
@@ -107,6 +106,7 @@ export default function App() {
             onSelectStation={pickFromMap}
             myLocation={myLocation}
             streetRoute={streetRoute}
+            onBackToSubway={() => setStreetRoute(null)}
             journey={!streetRoute && fastest?.found ? fastest.legs : null}
             theme={theme}
           />
@@ -116,6 +116,7 @@ export default function App() {
             show below; with To too, the trips show. Saved and status stay folded away. */}
         <div className="space-y-4">
           <TripPlanner
+            fastest={fastest}
             streetRoute={streetRoute}
             onStreetRoute={setStreetRoute}
             from={from}
@@ -129,8 +130,6 @@ export default function App() {
             statusFor={statusFor}
             alertColors={alertColors}
           />
-
-          {fastest !== undefined && <FastestRoute route={fastest} />}
 
           {shown && (
             <ArrivalCards

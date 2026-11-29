@@ -7,9 +7,9 @@ import RouteBullet from "./RouteBullet.jsx";
 export default function FastestRoute({ route }) {
   if (route === null) {
     return (
-      <section className="rounded-2xl bg-white p-4 shadow-sm">
+      <section className="mt-4 border-t border-gray-200 pt-3">
         <h2 className="flex items-center gap-2 text-lg font-bold">
-          <GitBranch size={18} /> Fastest route
+          <GitBranch size={18} /> Subway
         </h2>
         <p className="mt-2 text-sm text-gray-500">Finding the fastest route…</p>
       </section>
@@ -17,14 +17,14 @@ export default function FastestRoute({ route }) {
   }
 
   return (
-    <section className="picked rounded-2xl bg-white p-4 shadow-sm">
+    <section className="picked mt-4 border-t border-gray-200 pt-3">
       <h2 className="flex items-center gap-2 text-lg font-bold">
-        <GitBranch size={18} /> Fastest route
+        <GitBranch size={18} /> Subway
       </h2>
 
       {!route.found ? (
         <p className="mt-2 text-sm text-gray-600">
-          No subway route right now. A line on the way may be suspended; check Line status below.
+          No subway itinerary found for these stations right now.
         </p>
       ) : (
         <>
@@ -56,10 +56,7 @@ export default function FastestRoute({ route }) {
             )}
           </ol>
 
-          {/* What the algorithm did, for the curious (and for the demo). */}
-          <p className="mt-3 text-xs text-gray-400">
-            Explored {route.explored.toLocaleString()} of {route.graph_size.toLocaleString()} points in the live subway
-            graph. Includes a 3-minute average wait each time you board.
+          <p className="mt-2 text-xs text-gray-500">Includes an estimated 3-minute wait per boarding.
           </p>
         </>
       )}

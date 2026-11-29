@@ -3,8 +3,9 @@
 
 import { useEffect, useState } from "react";
 import { compareCommute, planTrip } from "../api.js";
-import { ArrowUpDown, Footprints, LocateFixed, Sparkle } from "lucide-react";
+import { ArrowUpDown, CarFront, Footprints, LocateFixed, Sparkle } from "lucide-react";
 import RouteBullet from "./RouteBullet.jsx";
+import FastestRoute from "./FastestRoute.jsx";
 import LineStatus from "./LineStatus.jsx";
 import StationInput from "./StationInput.jsx";
 
@@ -64,7 +65,7 @@ function TripOption({ option, from, to, statusFor, alertColors }) {
 
 // The page's main box: From and To. App.jsx owns the two stations, so it can also
 // show the From station's trains and highlight it on the map.
-export default function TripPlanner({ streetRoute, onStreetRoute, from, to, onFromChange, onToChange, routeColors, isSavedTrip, onToggleTrip, myLocation, statusFor, alertColors }) {
+export default function TripPlanner({ fastest, streetRoute, onStreetRoute, from, to, onFromChange, onToChange, routeColors, isSavedTrip, onToggleTrip, myLocation, statusFor, alertColors }) {
   const nearest = myLocation.nearby[0] ?? null; // the station closest to you (when location is on)
   const [result, setResult] = useState(null);
   const [comparison, setComparison] = useState(null);
@@ -76,20 +77,26 @@ export default function TripPlanner({ streetRoute, onStreetRoute, from, to, onFr
   // Once both stations are picked, find trips — and refresh every 30 seconds.
   useEffect(() => {
     setResult(null);
+    setMessage("");
     if (!from || !to) return;
+    let active = true;
 
     function load() {
       planTrip(from.id, to.id)
         .then((data) => {
+          if (!active) return;
           setResult(data);
           setMessage("");
         })
-        .catch((err) => setMessage(err.message));
+        .catch(() => { if (active) { setResult(null); setMessage("Live departures unavailable."); } });
     }
-    setMessage("Finding trips…");
+    setMessage("Checking live departures…");
     load();
     const timer = setInterval(load, 30000);
-    return () => clearInterval(timer);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [from, to]);
 
   // Walking and taxi estimates share one request per station pair.
@@ -111,12 +118,22 @@ export default function TripPlanner({ streetRoute, onStreetRoute, from, to, onFr
     const selected = streetRoute?.mode === mode;
     return (
       <button type="button" aria-pressed={selected}
-        className="mt-2 rounded-lg border border-gray-300 px-3 py-1.5 font-semibold"
+        className="shrink-0 rounded-lg border border-gray-300 px-3 py-1.5 font-semibold"
         onClick={() => onStreetRoute(selected ? null : { mode, coordinates })}>
-        {selected ? "Hide" : "Show"} {mode} route
+        {selected ? "Hide" : "View"} {mode === "walking" ? "walk" : "taxi"}
       </button>
     );
   }
+
+  const rides = fastest?.legs?.filter((leg) => leg.kind === "ride") || [];
+  const matchingTrips = result?.options.filter((option) =>
+    rides.length > 0 && option.legs.length === rides.length && rides.every((ride, i) => {
+      const leg = option.legs[i];
+      return ride.line === leg.route && ride.stops[0] === leg.from_id && ride.stops.at(-1) === leg.to_id;
+    })
+  ) || [];
+  const nextTrip = matchingTrips.reduce((first, trip) =>
+    !first || trip.depart_time < first.depart_time ? trip : first, null);
 
   // GPS button: start from the station closest to you (turns location on if needed;
   // App.jsx fills From in once the closest station is found).
@@ -180,6 +197,8 @@ export default function TripPlanner({ streetRoute, onStreetRoute, from, to, onFr
       {!from && !to && myLocation.status === "off" && (
         <p className="mt-3 text-sm text-gray-500">Tap the GPS button to start from the station nearest you, or tap a station on the map.</p>
       )}
+      {fastest !== undefined && (fastest?.found || !result?.options.length) && <FastestRoute route={fastest} />}
+      {nextTrip && <p className="mt-2 text-sm">Next departure at {clock(nextTrip.depart_time)}</p>}
       {message && <p className="mt-3 text-sm text-gray-500">{message}</p>}
 
       {result && (
@@ -189,61 +208,56 @@ export default function TripPlanner({ streetRoute, onStreetRoute, from, to, onFr
               <Footprints size={14} /> These stations are connected — just walk, no train needed.
             </p>
           )}
-          {!result.walk && result.options.length === 0 && (
+          {!result.walk && !nextTrip && (fastest?.found || result.options.length === 0) && (
             <p className="text-sm text-gray-600">
-              No trips found with at most one transfer right now. Try a nearby station.
+              {fastest?.found ? "Live departure time unavailable for this route." : "Live departures unavailable."}
             </p>
           )}
-          {result.options.map((option, i) => (
-            <TripOption
-              key={i}
-              option={option}
-              from={result.from.name}
-              to={result.to.name}
-              statusFor={statusFor}
-              alertColors={alertColors}
-            />
-          ))}
+          {result.options.length > 0 && <details open={fastest?.found ? undefined : true}>
+            <summary className="cursor-pointer text-sm font-semibold">Upcoming train options ({result.options.length})</summary>
+            {result.options.map((option, i) => (
+              <TripOption
+                key={i}
+                option={option}
+                from={result.from.name}
+                to={result.to.name}
+                statusFor={statusFor}
+                alertColors={alertColors}
+              />
+            ))}
+          </details>}
         </div>
       )}
 
-      {walking?.available && (
-        <div className="mt-3 rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600">
-          <p className="font-semibold">Walking</p>
-          <p>{walking.distance_miles} mi · about {Math.round(walking.total_eta_min)} min · Free</p>
-          {walking.estimate_only && <p className="text-xs">Estimated from distance. Walking directions unavailable.</p>}
-          {routeButton("walking", walking.coordinates)}
-          {walking.steps?.length > 0 && (
-            <details className="mt-2">
-              <summary className="cursor-pointer font-semibold">Walking directions</summary>
-              <ol className="mt-2 list-decimal space-y-1 pl-5">
-                {walking.steps.map((step, index) => (
-                  <li key={index}>{step.instruction}
-                    {step.distance_m > 0 && <span> · {Math.round(step.distance_m)} m</span>}
-                  </li>
-                ))}
-              </ol>
-            </details>
+      {comparison && (
+        <section className="mt-4 border-t border-gray-200 pt-3 text-sm">
+          <h3 className="mb-1 font-bold">Compare</h3>
+          <div className="flex items-center gap-2 py-2">
+            <Footprints size={16} aria-hidden="true" />
+            <div className="flex-1"><b>Walk</b><p>{walking?.available
+              ? `About ${Math.round(walking.total_eta_min)} min · ${walking.distance_miles} mi · Free`
+              : "Walking estimate unavailable"}</p></div>
+            {routeButton("walking", walking?.coordinates)}
+          </div>
+          {walking?.estimate_only && <p className="text-xs">Estimated from distance. Walking directions unavailable.</p>}
+          {streetRoute?.mode === "walking" && (
+            walking?.steps?.length ? <ol aria-label="Walking directions" className="mb-2 list-decimal space-y-1 pl-6">
+              {walking.steps.map((step, i) => <li key={i}>{step.instruction}
+                {step.distance_m > 0 && ` · ${Math.round(step.distance_m)} m`}</li>)}
+            </ol> : <p className="text-xs">Turn-by-turn directions unavailable.</p>
           )}
-        </div>
-      )}
-      {taxi && (
-        <div className="mt-3 rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600">
-          <p className="font-semibold">Yellow taxi</p>
-          {taxi.available ? (
-            <>
-              <p>About {Math.round(taxi.total_eta_min)} min, including an assumed {taxi.pickup_assumption_min} min for pickup.</p>
-              <p>Estimated meter fare: ${taxi.fare.min_usd.toFixed(2)}–${taxi.fare.max_usd.toFixed(2)}</p>
-              {routeButton("taxi", comparison.driving?.coordinates)}
-              {comparison.driving?.coordinates?.length > 1 && (
-                <p className="text-xs">Estimated route. Your driver may take a different route.</p>
-              )}
-              <p className="text-xs">Excludes tips, tolls, congestion charges and special fares.</p>
-            </>
-          ) : (
-            <p>Taxi estimate unavailable. {taxi.reason}</p>
-          )}
-        </div>
+          <div className="flex items-center gap-2 border-t border-gray-200 py-2">
+            <CarFront size={16} aria-hidden="true" />
+            <div className="flex-1"><b>Yellow taxi</b><p>{taxi?.available
+              ? `About ${Math.round(taxi.total_eta_min)} min · $${taxi.fare.min_usd.toFixed(2)}–$${taxi.fare.max_usd.toFixed(2)} est.`
+              : "Taxi estimate unavailable"}</p></div>
+            {routeButton("taxi", comparison.driving?.coordinates)}
+          </div>
+          {streetRoute?.mode === "taxi" && <p className="text-xs">
+            Includes {taxi.pickup_assumption_min} min for pickup. Your driver may take a different route.
+            Fare excludes tips, tolls, congestion charges and special fares.
+          </p>}
+        </section>
       )}
       {comparisonError && <p className="mt-3 text-sm text-gray-600">Walking and taxi estimates unavailable.</p>}
     </section>

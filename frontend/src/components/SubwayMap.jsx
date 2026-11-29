@@ -33,6 +33,11 @@ const NYC_BOUNDS = [
 // Styles for the selected station: a bright teal dot with a white ring that pulses,
 // and a teal name label, so it's obvious which station you picked.
 const SELECTED_CSS = `
+  .street-preview .leaflet-overlay-pane,
+  .street-preview .leaflet-marker-pane { opacity: .2; filter: grayscale(.75); }
+  .street-preview .train-in, .street-preview .train-moved,
+  .street-preview .selected-station { animation: none; }
+  .street-preview .selected-label { visibility: hidden; }
   .selected-station {
     width: 26px; height: 26px; border-radius: 50%;
     background: #0d9488; border: 4px solid #fff;
@@ -132,7 +137,9 @@ function stationRadius(zoom) {
   return 2;
 }
 
-export default function SubwayMap({ selectedStation, onSelectStation, myLocation, journey, streetRoute, theme = "light" }) {
+export default function SubwayMap({ selectedStation, onSelectStation, myLocation, journey, streetRoute, onBackToSubway, theme = "light" }) {
+  const previewActive = useRef(false);
+  previewActive.current = Boolean(streetRoute);
   const mapDiv = useRef(null);         // the <div> the map is drawn into
   const map = useRef(null);            // the Leaflet map object
   const tiles = useRef(null);          // the background map, so dark mode can restyle it
@@ -163,6 +170,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       minZoom: 10,
     }).setView([40.73, -73.94], 12);
     map.current = m;
+    m.createPane("streetPreview").style.zIndex = "620";
 
     // Background map from OpenStreetMap, turned gray so the colored subway lines stand out.
     tiles.current = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -226,6 +234,11 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       const start = performance.now();
       function step(now) {
         if (stopped) return;
+        if (previewActive.current) {
+          // Resume from the newest feed position when the preview closes.
+          marker.pausedGlide = true;
+          return;
+        }
         const t = Math.min(1, (now - start) / GLIDE_MS);
         const e = easeInOut(t);
         marker.setLatLng([from.lat + (to[0] - from.lat) * e, from.lng + (to[1] - from.lng) * e]);
@@ -258,6 +271,11 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
 
         train.props = t;
         train.marker.setTooltipContent(tip);
+        if (train.marker.pausedGlide) {
+          train.marker.setLatLng([lat, lon]);
+          train.marker.pausedGlide = false;
+          train.target = [lat, lon];
+        }
         if (train.target[0] === lat && train.target[1] === lon) return; // still waiting: stay put
 
         train.target = [lat, lon];
@@ -284,9 +302,10 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
 
     // Download fresh train positions, then move the trains.
     async function loadTrains() {
+      if (previewActive.current) return;
       try {
         const data = await getSubwayTrains();
-        if (stopped) return;
+        if (stopped || previewActive.current) return;
         updateTrains(data);
       } catch {
         // Keep showing the old trains if one refresh fails.
@@ -491,14 +510,14 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     if (streetRoute) {
       const points = streetRoute.coordinates.map(([lon, lat]) => [lat, lon]);
       const walking = streetRoute.mode === "walking";
-      const style = { interactive: false, lineCap: "round" };
+      const style = { pane: "streetPreview", interactive: false, lineCap: "round" };
       L.polyline(points, { ...style, color: "#fff", weight: 9 }).addTo(layer);
       const path = L.polyline(points, {
         ...style, color: walking ? "#0369a1" : "#b45309", weight: 6,
         dashArray: walking ? "4 7" : undefined,
       }).addTo(layer);
       for (const [point, label] of [[points[0], "Start"], [points.at(-1), "End"]]) {
-        L.circleMarker(point, { radius: 5, color: "#222", fillColor: "#fff", fillOpacity: 1 })
+        L.circleMarker(point, { pane: "streetPreview", radius: 5, color: "#222", fillColor: "#fff", fillOpacity: 1 })
           .bindTooltip(label, { permanent: true, direction: "top" }).addTo(layer);
       }
       map.current.stop().fitBounds(path.getBounds(), { padding: [36, 36], maxZoom: 17 });
@@ -537,7 +556,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       }`}
     >
       <style>{SELECTED_CSS}</style>
-      <div className="relative min-h-0 flex-1">
+      <div className={`relative min-h-0 flex-1 ${streetRoute ? "street-preview" : ""}`}>
         {/* z-0 keeps the map below the login popup */}
         <div ref={mapDiv} className="relative z-0 h-full w-full" />
 
@@ -550,9 +569,10 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
         </button>
 
         {streetRoute && (
-          <span className="absolute bottom-6 left-3 z-10 rounded bg-white px-2 py-1 text-xs shadow">
-            {streetRoute.mode === "walking" ? "Walking route" : "Estimated taxi route"}
-          </span>
+          <div className="absolute bottom-6 left-3 z-10 flex items-center gap-2 rounded bg-white px-2 py-1 text-xs shadow">
+            <span>{streetRoute.mode === "walking" ? "Walking route" : "Estimated taxi route"}</span>
+            <button type="button" onClick={onBackToSubway} className="rounded p-1 font-semibold underline">Back to subway</button>
+          </div>
         )}
 
         {/* My location. Off: turn it on. On: fly back to me (after looking around).
