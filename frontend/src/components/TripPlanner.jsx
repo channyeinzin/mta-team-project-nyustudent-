@@ -67,7 +67,10 @@ function TripOption({ option, from, to, statusFor, alertColors }) {
 export default function TripPlanner({ from, to, onFromChange, onToChange, routeColors, isSavedTrip, onToggleTrip, myLocation, statusFor, alertColors }) {
   const nearest = myLocation.nearby[0] ?? null; // the station closest to you (when location is on)
   const [result, setResult] = useState(null);
-  const [walking, setWalking] = useState(null); // { distance_miles, total_eta_min, estimate_only }
+  const [comparison, setComparison] = useState(null);
+  const [comparisonError, setComparisonError] = useState(false);
+  const walking = comparison?.walking;
+  const taxi = comparison?.taxi;
   const [message, setMessage] = useState("");
 
   // Once both stations are picked, find trips — and refresh every 30 seconds.
@@ -89,14 +92,15 @@ export default function TripPlanner({ from, to, onFromChange, onToChange, routeC
     return () => clearInterval(timer);
   }, [from, to]);
 
-  // The same trip on foot (distance and time), once per pair of stations.
+  // Walking and taxi estimates share one request per station pair.
   useEffect(() => {
-    setWalking(null);
-    if (!from || !to) return;
+    setComparison(null);
+    setComparisonError(false);
+    if (!from || !to || from.id === to.id) return;
     let active = true;
     compareCommute(from.id, to.id)
-      .then((data) => active && data.walking?.available && setWalking(data.walking))
-      .catch(() => {}); // no walking line if it fails; the trains still show
+      .then((data) => { if (active) setComparison(data); })
+      .catch(() => { if (active) setComparisonError(true); });
     return () => {
       active = false;
     };
@@ -192,13 +196,28 @@ export default function TripPlanner({ from, to, onFromChange, onToChange, routeC
       )}
 
       {/* Or skip the train: how far it is on foot. */}
-      {walking && !result?.walk && (
+      {walking?.available && !result?.walk && (
         <p className="mt-3 flex items-center gap-1.5 rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600">
           <Footprints size={14} className="shrink-0" />
           Or walk: {walking.distance_miles} mi · about {Math.round(walking.total_eta_min)} min
           {walking.estimate_only && <span className="text-xs text-gray-400">(estimate)</span>}
         </p>
       )}
+      {taxi && (
+        <div className="mt-3 rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600">
+          <p className="font-semibold">Yellow taxi</p>
+          {taxi.available ? (
+            <>
+              <p>About {Math.round(taxi.total_eta_min)} min, including an assumed {taxi.pickup_assumption_min} min for pickup.</p>
+              <p>Estimated meter fare: ${taxi.fare.min_usd.toFixed(2)}–${taxi.fare.max_usd.toFixed(2)}</p>
+              <p className="text-xs">Excludes tips, tolls, congestion charges and special fares.</p>
+            </>
+          ) : (
+            <p>Taxi estimate unavailable. {taxi.reason}</p>
+          )}
+        </div>
+      )}
+      {comparisonError && <p className="mt-3 text-sm text-gray-600">Walking and taxi estimates unavailable.</p>}
     </section>
   );
 }
