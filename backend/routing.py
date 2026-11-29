@@ -3,7 +3,7 @@ import os
 
 import requests
 
-ORS_URL = "https://api.openrouteservice.org/v2/directions"
+ORS_URL = "https://api.heigit.org/openrouteservice/v2/directions"
 
 METERS_PER_MILE = 1609.344
 # NYC streets are a grid, so a real walk is longer than a straight line.

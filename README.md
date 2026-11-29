@@ -110,16 +110,18 @@ npm run dev
 
 Go to **http://localhost:5173**, then tap the GPS button next to **From**, or type a station.
 
-**Optional - use real walking routes:**
+**Enable taxi estimates and routed walking directions:**
 
-Get a free key at https://openrouteservice.org/dev/#/signup, then set it in terminal 1 before starting the backend:
+Get a free key at https://account.heigit.org/, then set it in terminal 1 before starting the backend:
 
 ```bash
 export ORS_API_KEY=your_key_here
 python app.py
 ```
 
-Without it, walking is estimated from the straight-line distance between stations (× 1.3 for the street grid, at 20 minutes a mile).
+Select two different stations in **Plan a trip** to see the yellow taxi estimate, including pickup time. If the driving route is unavailable, the planner shows that status alongside the other modes.
+
+Without the key, walking is estimated from the straight-line distance between stations (× 1.3 for the street grid, at 20 minutes a mile).
 
 **Run the tests (optional):**
 
