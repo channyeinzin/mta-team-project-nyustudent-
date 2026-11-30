@@ -113,7 +113,7 @@ export default function App() {
       <header className="bg-white shadow-sm">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
           <h1 className="flex items-center gap-2 text-xl font-bold">
-            <TrainFront size={24} /> NYC Subway Tracker
+            <TrainFront size={24} /> NYC Mole
           </h1>
           <div className="flex items-center gap-2">
             <button
