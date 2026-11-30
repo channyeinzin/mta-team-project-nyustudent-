@@ -16,56 +16,88 @@ import StatusDashboard from "./components/StatusDashboard.jsx";
 import SubwayMap from "./components/SubwayMap.jsx";
 import TripPlanner from "./components/TripPlanner.jsx";
 import Collapsible from "./components/Collapsible.jsx";
-import FastestRoute from "./components/FastestRoute.jsx";
 import WeatherCard from "./components/WeatherCard.jsx";
 
 export default function App() {
-  const [user, setUser] = useState(null);           // the logged-in Firebase user
-  const [from, setFrom] = useState(null);           // where the trip starts
-  const [to, setTo] = useState(null);               // where it goes
-  const [routeColors, setRouteColors] = useState({}); // { "L": { color, textColor } }
+  const [user, setUser] = useState(null);
+  const [from, setFrom] = useState(null);
+  const [to, setTo] = useState(null);
+  const [routeColors, setRouteColors] = useState({});
   const { theme, toggleTheme } = useTheme();
-  const myLocation = useMyLocation(); // where the user is + the closest stations (when turned on)
-  const { statusFor, alertColors } = useServiceStatus(); // how every line is running
+  const myLocation = useMyLocation();
+  const { statusFor, alertColors } = useServiceStatus();
   const { favorites, isFavorite, toggleFavorite, trips, isSavedTrip, toggleTrip } = useFavorites(user);
 
-  // GPS found your closest station: start the trip there, if you haven't picked a start.
   const nearest = myLocation.nearby[0] ?? null;
   useEffect(() => {
     if (nearest) setFrom((current) => current ?? nearest);
-  }, [nearest?.id]); // only when the closest station changes
+  }, [nearest?.id]);
 
-  // A station clicked on the map fills From first, then To.
   function pickFromMap(station) {
     if (!from) setFrom(station);
     else if (station.id !== from.id) setTo(station);
   }
 
-  // The station whose trains we show: where you start (or, before that, where you're going).
   const shown = from ?? to;
+  const [streetRoute, setStreetRoute] = useState(null);
+  const [routeResult, setRouteResult] = useState(undefined);
+  const [selectedId, setSelectedId] = useState(null);
+  const [selectionNotice, setSelectionNotice] = useState("");
+  const currentResult = routeResult?.from && (routeResult.from.id !== from?.id || routeResult.to.id !== to?.id)
+    ? null : routeResult;
+  const options = currentResult?.options || [];
+  const selectedRoute = options.find((option) => option.id === selectedId) || options[0] || currentResult;
 
-  // Once From and To are both set: the fastest route (Dijkstra), shown in the panel
-  // and drawn on the map. undefined = no trip yet, null = still finding it.
-  const [fastest, setFastest] = useState(undefined);
+  function selectRoute(option) {
+    setSelectedId(option.id);
+    setSelectionNotice("");
+    setStreetRoute(null);
+  }
+
+  // Refresh the recommended journey, including live departure times and service
+  // changes. Do not keep an old itinerary after a failed refresh.
   useEffect(() => {
-    if (!from || !to) {
-      setFastest(undefined);
+    setStreetRoute(null);
+    setSelectedId(null);
+    setSelectionNotice("");
+    if (!from || !to || from.id === to.id) {
+      setRouteResult(undefined);
       return;
     }
     let active = true;
-    setFastest(null);
-    getFastestRoute(from.id, to.id)
-      .then((data) => active && setFastest(data))
-      .catch(() => active && setFastest(undefined)); // the live trip options still show
+    let loading = false;
+    setRouteResult(null);
+    async function load() {
+      if (loading) return;
+      loading = true;
+      try {
+        const data = await getFastestRoute(from.id, to.id);
+        if (active) {
+          setRouteResult(data);
+        }
+      } catch (error) {
+        if (active) setRouteResult({ found: false, unavailable: true, reason: error.message });
+      } finally {
+        loading = false;
+      }
+    }
+    load();
+    const timer = setInterval(load, 30000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
   }, [from, to]);
 
-  // Keep track of who is logged in.
+  useEffect(() => {
+    if (selectedId && currentResult?.found && !options.some((option) => option.id === selectedId)) {
+      setSelectedId(null);
+      setSelectionNotice("Your selected train option is no longer in the current results. Showing the recommended journey.");
+    }
+  }, [currentResult, selectedId]);
+
   useEffect(() => (auth ? onAuthStateChanged(auth, setUser) : undefined), []);
 
-  // Load every line's colors once, for the little bullets.
   useEffect(() => {
     getRoutes()
       .then((data) =>
@@ -73,7 +105,7 @@ export default function App() {
           Object.fromEntries(data.routes.map((r) => [r.id, { color: r.color, textColor: r.text_color }]))
         )
       )
-      .catch(() => {}); // bullets fall back to grey
+      .catch(() => {});
   }, []);
 
   return (
@@ -96,23 +128,27 @@ export default function App() {
         </div>
       </header>
 
-      {/* Phone: a tall map, then everything else below it.
-          Big screen: a big map on the left that stays in place, and a panel on the right that scrolls. */}
       <main className="mx-auto grid max-w-screen-2xl gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_420px]">
         <div className="h-[70vh] min-h-[420px] lg:sticky lg:top-4 lg:h-[calc(100vh-6rem)]">
           <SubwayMap
             selectedStation={shown}
             onSelectStation={pickFromMap}
             myLocation={myLocation}
-            journey={fastest?.found ? fastest.legs : null}
+            streetRoute={streetRoute}
+            onBackToSubway={() => setStreetRoute(null)}
+            journey={!streetRoute && selectedRoute?.found ? selectedRoute.legs : null}
             theme={theme}
           />
         </div>
 
-        {/* The side panel: plan a trip at the top. As soon as From is picked, its trains
-            show below; with To too, the trips show. Saved and status stay folded away. */}
         <div className="space-y-4">
           <TripPlanner
+            selectedRoute={selectedRoute}
+            options={options}
+            onSelectRoute={selectRoute}
+            selectionNotice={selectionNotice}
+            streetRoute={streetRoute}
+            onStreetRoute={setStreetRoute}
             from={from}
             to={to}
             onFromChange={setFrom}
@@ -125,11 +161,9 @@ export default function App() {
             alertColors={alertColors}
           />
 
-          {fastest !== undefined && <FastestRoute route={fastest} />}
-
           {shown && (
             <ArrivalCards
-              key={shown.id} // a new card for each station, so the "picked" glow plays again
+              key={shown.id}
               station={shown}
               isFavorite={isFavorite(shown)}
               onToggleFavorite={() => toggleFavorite(shown)}

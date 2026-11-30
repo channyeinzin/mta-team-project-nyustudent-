@@ -170,7 +170,8 @@ def test_plan_trip_direct_and_transfer(monkeypatch):
     options = mta.plan_trip("A", "C", {}, names)
 
     assert [l["route"] for l in options[0]["legs"]] == ["L"]  # direct arrives first
-    assert any([l["route"] for l in o["legs"]] == ["L", "6"] for o in options)
+    assert len(options) == 1  # slower transfer is not a useful option
+    assert options[0]["labels"] == ["Recommended", "Fewest transfers", "Fastest"]
     assert all(o["legs"][0]["route"] != "4" for o in options)
 
 

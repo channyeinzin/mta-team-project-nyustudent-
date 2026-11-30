@@ -10,7 +10,7 @@ Endpoints (all return JSON):
   GET /api/stations?q=union                search stations by name
   GET /api/stations/nearby?lat=..&lon=..   closest stations to a location
   GET /api/trip?from=L03&to=127            next trips between two stations
-  GET /api/route?from=L03&to=127           fastest route, any number of transfers (Dijkstra)
+  GET /api/route?from=L03&to=127           recommended and fastest live routes (Dijkstra)
 
 Subway Map (GeoJSON):
   GET /api/subway/routes                   subway track geometry for all lines
@@ -25,7 +25,7 @@ Notes:
   - All endpoints return JSON.
   - Subway map endpoints return GeoJSON FeatureCollections.
   - Train positions represent upcoming station locations, not actual GPS positions.
-  - Service alerts are route-level and are not yet matched to specific journeys.
+  - Service alerts are matched to journey legs when details are available.
 """
 
 import os
@@ -124,102 +124,87 @@ def nearby():
     return jsonify({"stations": database.nearby_stations(lat, lon)})
 
 
-@app.get("/api/trip")
-def trip():
-    from_id = request.args.get("from")
-    to_id = request.args.get("to")
-    if not from_id or not to_id:
-        return jsonify({"error": "Add a start and a destination, e.g. /api/trip?from=L03&to=127"}), 400
-    start, end = database.get_station(from_id), database.get_station(to_id)
-    if not start or not end:
-        return jsonify({"error": "Unknown station"}), 404
-    if from_id == to_id:
-        return jsonify({"error": "Start and destination are the same station"}), 400
-
+def _trip_options(start, end):
+    """One routing snapshot, with the same geometry and alerts on every option."""
     transfers = database.get_transfers()
-    if any(other == to_id for other, _ in transfers.get(from_id, [])):
-        # e.g. Union Sq L platform -> Union Sq 4/5/6 platform: no train needed
-        return jsonify({"updated_at": int(time.time()), "from": start, "to": end, "options": [], "walk": True})
+    names = database.get_station_names()
+    options = mta.plan_trip(start["id"], end["id"], transfers, names)
+    route_ids = list({leg["route"] for option in options for leg in option["legs"]})
+    try:
+        statuses = mta.get_status(route_ids) if route_ids else {}
+    except mta.MTAError as error:
+        app.logger.warning("MTA alerts unavailable: %s", error)
+        statuses = {}
+    points = {station["id"]: [station["lat"], station["lon"]]
+              for station in database.get_all_stations()}
 
-
-    options = mta.plan_trip(from_id, to_id, transfers, database.get_station_names())
-
-    # Get service alerts for the subway routes used by the planned trips.
-    route_ids = list({
-        leg["route"]
-        for option in options
-        for leg in option["legs"]
-    })
-
-    statuses = mta.get_status(route_ids) if route_ids else {}
-
-    # Match alerts to each leg of each journey.
     for option in options:
         for leg in option["legs"]:
             leg.update(with_colors(leg["route"]))
+            leg["alerts"] = mta.match_trip_alerts(leg, statuses.get(leg["route"], {}).get("alerts", []))
+        # Preserve the existing /api/trip ride-only legs for compatibility;
+        # the journey property contains the full itinerary including walks.
+        ride_index = 0
+        for leg in option.get("journey", []):
+            if leg["kind"] == "ride":
+                leg.update(with_colors(leg["line"]))
+                leg["points"] = [points[s] for s in leg["stops"] if s in points]
+                leg["from_id"], leg["to_id"] = leg["stops"][0], leg["stops"][-1]
+                leg["from"] = names.get(leg["from_id"], leg["from_id"])
+                leg["to"] = names.get(leg["to_id"], leg["to_id"])
+                leg["toward"] = names.get(leg["toward"], leg["toward"])
+                leg["stop_count"] = len(leg["stops"]) - 1
+                leg["alerts"] = option["legs"][ride_index]["alerts"]
+                ride_index += 1
+            else:
+                leg["from_id"], leg["to_id"] = leg["from"], leg["to"]
+                leg["points"] = [points[s] for s in (leg["from_id"], leg["to_id"]) if s in points]
+                leg["from"] = names.get(leg["from_id"], leg["from_id"])
+                leg["to"] = names.get(leg["to_id"], leg["to_id"])
+            leg["minutes"] = round(leg["seconds"] / 60, 1)
+    return options
 
-            route_alerts = statuses[leg["route"]]["alerts"]
-            leg["alerts"] = mta.match_trip_alerts(leg, route_alerts)
 
-    return jsonify({
-        "updated_at": int(time.time()),
-        "from": start,
-        "to": end,
-        "options": options
-    })
+def _selected_stations():
+    from_id, to_id = request.args.get("from"), request.args.get("to")
+    if not from_id or not to_id:
+        return None, None, (jsonify({"error": "Add a start and a destination"}), 400)
+    start, end = database.get_station(from_id), database.get_station(to_id)
+    if not start or not end:
+        return None, None, (jsonify({"error": "Unknown station"}), 404)
+    if from_id == to_id:
+        return None, None, (jsonify({"error": "Start and destination are the same station"}), 400)
+    return start, end, None
+
+
+@app.get("/api/trip")
+def trip():
+    start, end, error = _selected_stations()
+    if error is not None:
+        return error
+    transfers = database.get_transfers()
+    if any(other == end["id"] for other, _ in transfers.get(start["id"], [])):
+        return jsonify({"updated_at": int(time.time()), "from": start, "to": end, "options": [], "walk": True})
+    options = _trip_options(start, end)
+    return jsonify({"updated_at": int(time.time()), "from": start, "to": end, "options": options})
 
 
 @app.get("/api/route")
 def fastest_route():
-    """The fastest route with any number of transfers, found with Dijkstra's
-    algorithm on a graph of the live trains (see dijkstra.py)."""
-    from_id = request.args.get("from")
-    to_id = request.args.get("to")
-    if not from_id or not to_id:
-        return jsonify({"error": "Add a start and a destination, e.g. /api/route?from=L03&to=127"}), 400
-    start, end = database.get_station(from_id), database.get_station(to_id)
-    if not start or not end:
-        return jsonify({"error": "Unknown station"}), 404
-
-    transfers = database.get_transfers()
-    names = database.get_station_names()
-
-    def platforms(station_id):
-        """The station plus its other platforms with the same name (Union Sq L, 4/5/6, N/Q/R/W)."""
-        return {station_id} | {o for o, _ in transfers.get(station_id, []) if names.get(o) == names.get(station_id)}
-
-    trips = mta.live_trips()
-    graph = dijkstra.build_graph(trips, transfers)
-    found = dijkstra.shortest_path(graph, platforms(from_id), platforms(to_id))
-    if not found:
-        return jsonify({"found": False, "from": start, "to": end})
-
-    points = {s["id"]: [s["lat"], s["lon"]] for s in database.get_all_stations()}
-    legs = dijkstra.to_legs(found["steps"])
-    for leg in legs:
-        # "points": the leg's stops as [lat, lon], for drawing the route on the map
-        if leg["kind"] == "ride":
-            leg.update(with_colors(leg["line"]))
-            leg["points"] = [points[s] for s in leg["stops"] if s in points]
-            leg["from"], leg["to"] = names.get(leg["stops"][0]), names.get(leg["stops"][-1])
-            leg["stop_count"] = len(leg["stops"]) - 1
-        else:
-            leg["points"] = [points[s] for s in (leg["from"], leg["to"]) if s in points]
-            leg["from"], leg["to"] = names.get(leg["from"]), names.get(leg["to"])
-        leg["minutes"] = round(leg.pop("seconds") / 60, 1)
-
-    return jsonify({
-        "found": True,
-        "from": start,
-        "to": end,
-        "minutes": round(found["seconds"] / 60),
-        "transfers": max(0, sum(leg["kind"] == "ride" for leg in legs) - 1),
-        "explored": found["explored"],  # how many nodes Dijkstra finished before reaching the goal
-        "graph_size": len(graph),
-        "legs": legs,
-    })
-
-
+    """Recommended (fewest transfers), fastest, and other selectable journeys."""
+    start, end, error = _selected_stations()
+    if error is not None:
+        return error
+    options = _trip_options(start, end)
+    if not options:
+        return jsonify({"found": False, "from": start, "to": end, "options": [],
+                        "reason": "No feasible subway journey in the current MTA predictions"})
+    # The old top-level fields still describe the default route. Each option
+    # now has the identical full-leg representation for rendering on the map.
+    journeys = [{**{k: v for k, v in option.items() if k != "journey"},
+                 "found": True, "legs": option["journey"]} for option in options]
+    return jsonify({**journeys[0], "from": start, "to": end, "options": journeys,
+                    "updated_at": int(time.time())})
 
 
 @app.get("/api/commute/compare")
@@ -385,9 +370,6 @@ def compare_commute():
             1
         )
 
-        # Keep driving route coordinates internal.
-        driving.pop("coordinates", None)
-
     # --- Final comparison response ---
     return jsonify({
         "from": start,
@@ -507,7 +489,10 @@ def subway_trains():
 @app.errorhandler(mta.MTAError)
 def mta_down(error):
     app.logger.error(error)
-    return jsonify({"error": "The MTA feed is not responding. Try again in a minute."}), 502
+    known_reasons = {"MTA trip data is stale", "MTA feed timestamp unavailable",
+                     "MTA feed timestamp is in the future"}
+    message = str(error) if str(error) in known_reasons else "The MTA feed is not responding. Try again in a minute."
+    return jsonify({"error": message}), 502
 
 
 @app.errorhandler(404)

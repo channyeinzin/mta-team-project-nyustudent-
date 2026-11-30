@@ -1,125 +1,193 @@
-"""dijkstra.py — the fastest route between two stations, with Dijkstra's algorithm.
+"""Transfer-aware Dijkstra over live, direction-specific train events.
 
-The subway as a graph. A node is a station, either on the platform or on a line:
-  (station, None)   standing on the platform at that station
-  (station, "A")    sitting on an A train at that station
-
-Edges, each weighted in seconds:
-  ride     (station, "A") -> (next stop, "A")     how long A trains take between the two stops right now
-  board    (station, None) -> (station, "A")       WAIT_SECONDS, the average wait for a train
-  get off  (station, "A") -> (station, None)       0
-  walk     (station, None) -> (other, None)        the walk between connected stations (transfers.txt)
-
-Because boarding costs a wait, changing trains is never free, so Dijkstra only
-changes lines when it saves time. Ride times come from the live trains: for each
-pair of consecutive stops on a line, the median time trains take right now.
+A platform can board only a train with a predicted departure at that platform.
+Each run has its own arrival/departure nodes: switching runs (even on the same
+line) requires a feasible transfer. No reverse segments are invented.
 """
 
 import heapq
 import itertools
-import statistics
+import time
+from dataclasses import dataclass
 
-WAIT_SECONDS = 180          # average wait for a train, added every time you board
-WALK_DEFAULT_SECONDS = 180  # a transfer the MTA lists without a walk time
+WAIT_SECONDS = 180  # minimum same-station transfer buffer, not an invented wait
+WALK_DEFAULT_SECONDS = 180
+
+
+@dataclass(frozen=True)
+class Edge:
+    target: tuple
+    seconds: float
+    kind: str
+    line: str = None
+    run: int = None
+    direction: str = None
+    trip_id: str = None
+    toward: str = None
+    depart_time: float = None
+    arrive_time: float = None
+
+
+def platforms(station_id, transfers, names):
+    """Platforms of the same named station; other transfers retain their cost."""
+    name = names.get(station_id)
+    return {station_id} | {
+        other for other, _ in transfers.get(station_id, [])
+        if name is not None and names.get(other) == name
+    }
 
 
 def build_graph(trips, transfers):
-    """{node: [(next node, seconds, kind, line), ...]} from the live trains and transfers."""
-    ride_times = {}  # (station, next station, line) -> [seconds, ...]
-    for trip in trips:
-        for (a, t1), (b, t2) in zip(trip["order"], trip["order"][1:]):
-            if t2 > t1:
-                ride_times.setdefault((a, b, trip["route"]), []).append(t2 - t1)
-
     graph = {}
 
-    def add(node, next_node, seconds, kind, line):
-        graph.setdefault(node, []).append((next_node, seconds, kind, line))
+    def add(node, edge):
+        graph.setdefault(node, []).append(edge)
+        graph.setdefault(edge.target, [])
 
-    # A segment only seen one way right now (e.g. no train has left the end of the
-    # line yet) gets the other direction too: it takes about as long either way.
-    for (a, b, line), times in list(ride_times.items()):
-        ride_times.setdefault((b, a, line), times)
+    stations = set(transfers)
+    for others in transfers.values():
+        stations.update(other for other, _ in others)
 
-    boardings = set()
-    for (a, b, line), times in ride_times.items():
-        add((a, line), (b, line), statistics.median(times), "ride", line)
-        for station in (a, b):
-            if (station, line) not in boardings:
-                boardings.add((station, line))
-                add((station, None), (station, line), WAIT_SECONDS, "board", line)
-                add((station, line), (station, None), 0, "get off", line)
+    for run, trip in enumerate(trips):
+        order = trip["order"]
+        if len(order) < 2:
+            continue
+        departures = trip.get("departures", [t for _, t in order])
+        line = trip["route"]
+        details = {
+            "line": line,
+            "run": run,
+            "direction": trip.get("direction"),
+            "trip_id": trip.get("trip_id"),
+            "toward": order[-1][0],
+        }
+        for i, (station, arrival) in enumerate(order):
+            stations.add(station)
+            departure = max(arrival, departures[i])
+            arrival_node = (station, "train_arrival", run, i)
+            departure_node = (station, "train_departure", run, i)
+            # Getting off is permitted only at an observed, served stop.
+            if i > 0:
+                add(arrival_node, Edge((station, "arrived"), 0, "get off"))
+            if i == len(order) - 1:
+                continue
+            next_station, next_arrival = order[i + 1]
+            if next_arrival < departure:
+                continue  # inconsistent prediction: do not invent a ride time
+            add((station, "ready"), Edge(departure_node, 0, "board",
+                                       depart_time=departure, **details))
+            if i > 0:
+                add(arrival_node, Edge(departure_node, departure - arrival, "dwell"))
+            add(departure_node, Edge((next_station, "train_arrival", run, i + 1),
+                                     next_arrival - departure, "ride",
+                                     depart_time=departure, arrive_time=next_arrival,
+                                     **details))
 
-    for a, others in transfers.items():
-        for b, seconds in others:
-            if a != b:
-                add((a, None), (b, None), seconds or WALK_DEFAULT_SECONDS, "walk", None)
+    for station in stations:
+        ready = (station, "ready")
+        arrived = (station, "arrived")
+        add(arrived, Edge(ready, WAIT_SECONDS, "transfer"))
+        for other, seconds in transfers.get(station, []):
+            if other == station:
+                continue
+            walk = max(0, seconds or WALK_DEFAULT_SECONDS)
+            # A rider arriving by train can walk directly to the next platform.
+            add(arrived, Edge((other, "ready"), walk, "walk"))
+            add(ready, Edge((other, "ready"), walk, "walk"))
     return graph
 
 
-def shortest_path(graph, starts, goals):
-    """Dijkstra's algorithm from any start platform to any goal platform.
+def shortest_path(graph, starts, goals, now=None, preference="fastest", excluded_runs=()):
+    """Dijkstra over (node, boardings) with real, nondecreasing event times.
 
-    A station like 14 St-Union Sq has several platforms (L, 4/5/6, N/Q/R/W), and
-    you can walk in at any of them, so every one is a start at time 0 and
-    reaching any one of the goal's platforms counts as arriving.
-
-    Always expand the node with the smallest total time so far; the first time we
-    take a goal off the queue, no other path can be faster.
-    Returns {"seconds", "steps": [(node, next node, kind, line, seconds)], "explored"},
-    or None if no goal can be reached right now."""
-    targets = {(goal, None) for goal in goals}
-    best = {}                # fastest known time to each node
-    came_from = {}           # node -> the step that reached it fastest
-    tie = itertools.count()  # breaks ties in the queue, so nodes are never compared
+    Keep non-dominated labels: a later arrival with fewer boardings may be
+    preferable, but must not erase a faster label with more boardings.
+    Boarding counts and absolute times are never mixed into a fake timestamp.
+    """
+    if preference not in ("fastest", "fewest_transfers"):
+        raise ValueError("Unknown routing preference")
+    now = time.time() if now is None else now
+    excluded_runs = set(excluded_runs)
+    targets = {(goal, kind) for goal in goals for kind in ("ready", "arrived")}
+    labels, came_from = {}, {}
+    tie = itertools.count()
     queue = []
-    for start in starts:
-        best[(start, None)] = 0
-        heapq.heappush(queue, (0, next(tie), (start, None)))
-    done = set()
-    target = None
 
+    def enqueue(node, boardings, timestamp, previous=None):
+        at_node = labels.setdefault(node, {})
+        if any(b <= boardings and t <= timestamp for b, t in at_node.items()):
+            return
+        for b, t in list(at_node.items()):
+            if b >= boardings and t >= timestamp:
+                del at_node[b]
+        at_node[boardings] = timestamp
+        state = (node, boardings, timestamp)
+        if previous is not None:
+            came_from[state] = previous
+        priority = (boardings, timestamp) if preference == "fewest_transfers" else (timestamp, boardings)
+        heapq.heappush(queue, (*priority, next(tie), state))
+
+    for start in starts:
+        enqueue((start, "ready"), 0, now)
+    explored = 0
+    target = None
     while queue:
-        seconds, _, node = heapq.heappop(queue)
-        if node in done:
-            continue  # an older, slower entry for a node we already finished
-        done.add(node)
+        _, _, _, state = heapq.heappop(queue)
+        node, boardings, timestamp = state
+        if labels.get(node, {}).get(boardings) != timestamp:
+            continue
+        explored += 1
         if node in targets:
-            target = node
+            target = state
             break
-        for next_node, cost, kind, line in graph.get(node, []):
-            new_seconds = seconds + cost
-            if new_seconds < best.get(next_node, float("inf")):
-                best[next_node] = new_seconds
-                came_from[next_node] = (node, kind, line, cost)
-                heapq.heappush(queue, (new_seconds, next(tie), next_node))
+        for edge in graph.get(node, []):
+            if edge.kind == "board":
+                if edge.run in excluded_runs or edge.depart_time < timestamp:
+                    continue
+                new_time = edge.depart_time
+                new_boardings = boardings + 1
+            else:
+                new_time = timestamp + edge.seconds
+                new_boardings = boardings
+            enqueue(edge.target, new_boardings, new_time, (state, edge, new_time - timestamp))
 
     if target is None:
         return None
-
-    # Walk back from the goal to a start to get the steps in order.
     steps = []
-    node = target
-    while node in came_from:
-        previous, kind, line, cost = came_from[node]
-        steps.append((previous, node, kind, line, cost))
-        node = previous
+    state = target
+    while state in came_from:
+        previous, edge, seconds = came_from[state]
+        steps.append((previous[0], edge, seconds))
+        state = previous
     steps.reverse()
-    return {"seconds": best[target], "steps": steps, "explored": len(done)}
+    return {"seconds": target[2] - now, "arrive_time": target[2],
+            "steps": steps, "explored": explored, "boardings": target[1]}
 
 
 def to_legs(steps):
-    """Turn the steps into what a rider reads: ride the A from X to Y, walk to Z…
-    [{"kind": "ride", "line", "stops": [station ids], "seconds"}, {"kind": "walk", "from", "to", "seconds"}]"""
+    """Convert path events to ride/walk legs without merging different trains."""
     legs = []
-    for node, next_node, kind, line, cost in steps:
-        if kind == "ride":
+    active_run = None
+    for node, edge, seconds in steps:
+        if edge.kind == "board":
+            active_run = None
+        elif edge.kind == "ride":
             last = legs[-1] if legs else None
-            if last and last["kind"] == "ride" and last["line"] == line and last["stops"][-1] == node[0]:
-                last["stops"].append(next_node[0])
-                last["seconds"] += cost
+            if active_run == edge.run and last and last["kind"] == "ride":
+                last["stops"].append(edge.target[0])
+                last["arrive_time"] = edge.arrive_time
+                last["seconds"] = last["arrive_time"] - last["depart_time"]
             else:
-                legs.append({"kind": "ride", "line": line, "stops": [node[0], next_node[0]], "seconds": cost})
-        elif kind == "walk":
-            legs.append({"kind": "walk", "from": node[0], "to": next_node[0], "seconds": cost})
+                legs.append({"kind": "ride", "line": edge.line,
+                             "stops": [node[0], edge.target[0]],
+                             "direction": edge.direction, "trip_id": edge.trip_id,
+                             "toward": edge.toward, "depart_time": edge.depart_time,
+                             "arrive_time": edge.arrive_time, "seconds": seconds})
+            active_run = edge.run
+        elif edge.kind == "walk":
+            legs.append({"kind": "walk", "from": node[0], "to": edge.target[0],
+                         "seconds": seconds})
+            active_run = None
+        elif edge.kind in ("get off", "transfer"):
+            active_run = None
     return legs

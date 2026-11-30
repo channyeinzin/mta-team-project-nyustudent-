@@ -44,6 +44,7 @@ def get_route(start, end, profile):
             "Content-Type": "application/json",
         },
         json={
+            "instructions": profile == "foot-walking",
             "coordinates": [
                 [start["lon"], start["lat"]],
                 [end["lon"], end["lat"]],
@@ -55,7 +56,9 @@ def get_route(start, end, profile):
     response.raise_for_status()
 
     data = response.json()
-    summary = data["features"][0]["properties"]["summary"]
+    feature = data["features"][0]
+    properties = feature["properties"]
+    summary = properties["summary"]
 
     result = {
         "distance_m": summary["distance"],
@@ -64,7 +67,13 @@ def get_route(start, end, profile):
         "updated_at": data["metadata"]["timestamp"] // 1000,
     }
 
-    if profile == "driving-car":
-        result["coordinates"] = data["features"][0]["geometry"]["coordinates"]
+    result["coordinates"] = feature.get("geometry", {}).get("coordinates", [])
+    if profile == "foot-walking":
+        result["steps"] = [
+            {"instruction": step["instruction"], "distance_m": step.get("distance")}
+            for segment in properties.get("segments", [])
+            for step in segment.get("steps", [])
+            if step.get("instruction")
+        ]
 
     return result
