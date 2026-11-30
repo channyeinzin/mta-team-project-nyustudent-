@@ -15,7 +15,7 @@ Endpoints (all return JSON):
 Subway Map (GeoJSON):
   GET /api/subway/routes                   subway track geometry for all lines
   GET /api/subway/stops                    subway station locations
-  GET /api/subway/trains?routes=1,2,3      live trains positioned at their next stop
+  GET /api/subway/trains?routes=1,2,3      live trains placed between their last and next stop
 
 Service Alerts:
   GET /api/status                          service status of every subway line
@@ -24,7 +24,7 @@ Service Alerts:
 Notes:
   - All endpoints return JSON.
   - Subway map endpoints return GeoJSON FeatureCollections.
-  - Train positions represent upcoming station locations, not actual GPS positions.
+  - Train positions are estimated from arrival predictions, not actual GPS positions.
   - Service alerts are matched to journey legs when details are available.
 """
 

@@ -1,12 +1,14 @@
 """MTA live train predictions and service alerts."""
 
-import time
 import json
+import math
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
 from google.transit import gtfs_realtime_pb2
 
+import database
 import dijkstra
 
 MTA_BASE = "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds"
@@ -141,8 +143,113 @@ def _served_stops(trip, now):
         yield stop.stop_id, arrival, max(arrival, departure)
 
 
+def _previous_stop(trip, platform, arrival):
+    """(platform the train last left, when it left), or (None, None) if unknown.
+
+    Uses the feed when it still lists the stop the train just left; otherwise
+    the usual ride time from the timetable (database.SEGMENTS)."""
+    stops = list(trip.stop_time_update)
+    for before, stop in zip(stops, stops[1:]):
+        if stop.stop_id == platform:
+            left = before.departure.time or before.arrival.time
+            if left and left < arrival:
+                return before.stop_id, left
+            break
+    by_route = database.SEGMENTS.get(platform, {})
+    # "6X" (express) runs on 6 tracks. No entry for this line means the platform is
+    # where its trips start: don't borrow another line's previous station.
+    segment = by_route.get(trip.trip.route_id) or by_route.get(trip.trip.route_id.rstrip("X"))
+    if segment is None:
+        return None, None
+    before, seconds = segment
+    return before, arrival - seconds
+
+
+def _along(path, progress):
+    """The point a fraction `progress` of the way along a path of [lon, lat]."""
+    if len(path) == 1:
+        return path[0]
+    # 0.76: a degree of longitude is shorter than a degree of latitude in NYC.
+    legs = [math.hypot((b[0] - a[0]) * 0.76, b[1] - a[1]) for a, b in zip(path, path[1:])]
+    left = sum(legs) * progress
+    for (a, b), leg in zip(zip(path, path[1:]), legs):
+        if left <= leg and leg > 0:
+            f = left / leg
+            return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f
+        left -= leg
+    return path[-1]
+
+
+_shapes = None
+_tracks = {}
+MAX_SNAP_METERS = 250  # a station further than this from the line's track isn't on it
+
+
+def _route_shapes():
+    global _shapes
+    if _shapes is None:
+        _shapes = database.get_route_shapes()
+    return _shapes
+
+
+def _snap(track, lon, lat):
+    """(distance in m, segment index, fraction along it) of the closest point on a track."""
+    scale = 111_320 * math.cos(math.radians(lat))  # metres per degree of longitude here
+    best = None
+    for i, ((x1, y1), (x2, y2)) in enumerate(zip(track, track[1:])):
+        ax, ay = (x1 - lon) * scale, (y1 - lat) * 111_320
+        dx, dy = (x2 - x1) * scale, (y2 - y1) * 111_320
+        length = dx * dx + dy * dy
+        f = 0.0 if length == 0 else min(1.0, max(0.0, -(ax * dx + ay * dy) / length))
+        gap = math.hypot(ax + dx * f, ay + dy * f)
+        if best is None or gap < best[0]:
+            best = (gap, i, f)
+    return best
+
+
+def _track_between(route, start, end):
+    """The line's own track from one station to the next, as [[lon, lat], ...],
+    so a train follows the curves instead of cutting across the map. Falls back
+    to a straight line if the stations aren't both on one of the line's tracks."""
+    key = (route, start, end)
+    if key in _tracks:
+        return _tracks[key]
+    shapes = _route_shapes()
+
+    def closest(tracks):
+        best = None
+        for track in tracks:
+            if len(track) < 2:
+                continue
+            a, b = _snap(track, *start), _snap(track, *end)
+            if a[0] > MAX_SNAP_METERS or b[0] > MAX_SNAP_METERS:
+                continue
+            if best is None or a[0] + b[0] < best[0]:
+                best = (a[0] + b[0], track, a, b)
+        return best
+
+    best = closest(shapes.get(route) or shapes.get(route.rstrip("X")) or [])
+    if best is None:  # rerouted onto another line's track (e.g. a 2 running on the 5)
+        best = closest(track for tracks in shapes.values() for track in tracks)
+    path = [list(start), list(end)]
+    if best:
+        _, track, (_, i, _), (_, j, _) = best
+        if i <= j:
+            middle = track[i + 1:j + 1]
+        else:
+            middle = track[j + 1:i + 1][::-1]
+        path = [list(start), *middle, list(end)]
+    _tracks[key] = path
+    return path
+
+
 def get_trains(stations_by_id, routes=None):
-    """Represent each train at its next served stop, not an actual GPS position."""
+    """Estimate where each train is now from the live predictions (not GPS).
+
+    A train heading to its next stop is placed along the track from the station
+    it left, by how much of the ride has passed: halfway through a
+    2-minute ride, it's halfway there. It follows the line's own track (`path`),
+    and `left_at`/`arrives_at` let the map keep moving it between refreshes."""
     now = time.time()
     trains = []
     skipped = _current_skipped_stops()
@@ -158,12 +265,25 @@ def get_trains(stations_by_id, routes=None):
         last_stop = stations_by_id.get(_station_id(upcoming[-1][0]))
         if not next_stop:
             continue
+
+        before, left_at = _previous_stop(trip, platform, arrival)
+        prev_stop = stations_by_id.get(_station_id(before)) if before else None
+        if prev_stop is None or prev_stop is next_stop:
+            prev_stop, left_at = next_stop, arrival  # unknown: show it at the next stop
+        progress = 1.0 if arrival <= left_at else min(1.0, max(0.0, (now - left_at) / (arrival - left_at)))
+        start, end = (prev_stop["lon"], prev_stop["lat"]), (next_stop["lon"], next_stop["lat"])
+        path = [list(end)] if start == end else _track_between(trip.trip.route_id, start, end)
+        lon, lat = _along(path, progress)
+
         trains.append({
             "trip_id": trip.trip.trip_id, "route": trip.trip.route_id,
             "direction": _direction(platform), "next_stop": next_stop["name"],
+            "previous_stop": prev_stop["name"],
             "destination": last_stop["name"] if last_stop else None,
             "minutes_away": max(0, round((arrival - now) / 60)),
-            "lat": next_stop["lat"], "lon": next_stop["lon"],
+            "lat": round(lat, 6), "lon": round(lon, 6),
+            "path": path,
+            "left_at": int(left_at), "arrives_at": int(arrival),
         })
     return trains
 

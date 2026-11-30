@@ -32,7 +32,7 @@ A real-time NYC subway web app that finds your closest station, shows when your 
 - **Next trains:** the next departures from From to To, direct or with one transfer, plus how far the trip is on foot (miles and minutes)
 - **Citi Bike:** a dock with a free bike near your start and one with space near your end, with total time and price; tagged "Faster than subway" or "Cheaper than taxi" when it is
 - **Saved:** keep favorite stations and trips (like your daily commute) and open them with one tap
-- **Live map:** every train updates every 10 seconds; moving trains glide to their next station and glow in their line color
+- **Live map:** trains move along the map in real time, between the station they left and their next stop (estimated from MTA arrival predictions, refreshed every 10 seconds); hover a train to see where it is
 - **Line highlight:** tap a line to light it up and fade everything else
 - **Weather:** current conditions near your station, with cautions like "walking surfaces may be slippery"
 - **Dark mode and full-screen map**
@@ -82,7 +82,7 @@ source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 
 # Build the station database (one time, about 1 minute)
-python import_data.py             # also refreshes station_boroughs.json
+python import_data.py             # also refreshes station_boroughs.json and track_segments.json
 
 # Website dependencies
 cd ../frontend

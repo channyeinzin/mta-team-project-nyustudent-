@@ -27,6 +27,15 @@ try:
 except (OSError, ValueError):
     BOROUGHS = {}
 
+# {platform: {route: [previous platform, usual ride seconds]}} — also saved by
+# import_data.py and kept in git. Lets the live map place trains between stations.
+SEGMENTS_PATH = os.path.join(os.path.dirname(__file__), "track_segments.json")
+try:
+    with open(SEGMENTS_PATH) as _file:
+        SEGMENTS = json.load(_file)
+except (OSError, ValueError):
+    SEGMENTS = {}
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS routes (
     id          TEXT PRIMARY KEY,   -- "A", "1", "L", ...
