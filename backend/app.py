@@ -44,6 +44,18 @@ import mta
 app = Flask(__name__)
 app.json.compact = True  # no extra spaces in JSON: smaller and faster to send
 
+# Allow the Vercel frontend to call this API in production.
+@app.after_request
+def add_cors_headers(response):
+    response.headers["Access-Control-Allow-Origin"] = os.environ.get("FRONTEND_ORIGIN", "*")
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+    return response
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
 if not os.path.exists(database.DB_PATH):
     raise SystemExit("No database yet. Run this first:  python import_data.py")
 
