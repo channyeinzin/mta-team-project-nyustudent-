@@ -89,11 +89,16 @@ def ride_leg(db, trip, first, last, depart, arrive):
     return dict(line=line, headsign=headsign, stops=stops, coordinates=points, depart=depart, arrive=arrive)
 
 
-def plan(db, origin, dest, exact, now):
-    starts = [(origin["id"], 0)] if exact else nearby(origin, .45)
+def plan(db, origin, dest, exact, now, nearest_limit=None, max_rides=None):
+    starts = dict([(origin["id"], 0)] if exact else nearby(origin, .45))
     ends = dict([(dest["id"], 0)] if exact else nearby(dest, .45))
+    if nearest_limit is not None:
+        starts = dict(sorted(starts.items(), key=lambda p: p[1])[:nearest_limit])
+        ends = dict(sorted(ends.items(), key=lambda p: p[1])[:nearest_limit])
+    if max_rides is not None:
+        return plan_limited(db, starts, ends, now, max_rides)
     # Each label holds when a rider can board and an immutable history of completed rides.
-    ready = {s: (now+walk, None) for s,walk in starts}
+    ready = {s: (now+walk, None) for s,walk in starts.items()}
     if not ready or not ends:
         return None
     streams = []
@@ -124,6 +129,10 @@ def plan(db, origin, dest, exact, now):
             next_time = arr + max(60, walk)
             if next_time < ready.get(other, (best,))[0]:
                 ready[other] = (next_time, path)
+    return finish_plan(db, starts, ends, now, best, history)
+
+
+def finish_plan(db, starts, ends, now, best, history):
     if not history:
         return None
     legs = []
@@ -131,8 +140,54 @@ def plan(db, origin, dest, exact, now):
         ride, history = history
         legs.append(ride_leg(db, *ride))
     legs.reverse()
+    # Door-to-door duration includes the initial wait, transfer gaps and walks.
+    origin_walk = starts.get(legs[0]["stops"][0]["id"], 0)
+    destination_walk = ends.get(legs[-1]["stops"][-1]["id"], 0)
     return dict(minutes=math.ceil((best-now)/60), arrive=best, legs=legs,
+                origin_walk_sec=origin_walk, destination_walk_sec=destination_walk,
+                initial_wait_sec=max(0, legs[0]["depart"] - now - origin_walk),
+                ride_sec=sum(leg["arrive"] - leg["depart"] for leg in legs),
                 coordinates=[pt for leg in legs for pt in leg["coordinates"]])
+
+
+def plan_limited(db, starts, ends, now, max_rides):
+    """Earliest arrival with a boarding cap. Labels retain ride count so an
+    earlier arrival with too many transfers cannot suppress a feasible option."""
+    if not starts or not ends or max_rides < 1:
+        return None
+    ready = {(s, 0): (now + walk, None) for s, walk in starts.items()}
+    streams = []
+    today = datetime.fromtimestamp(now, NY).date()
+    for delta in (-1, 0, 1):
+        day = today + timedelta(days=delta)
+        noon = datetime.combine(day, datetime.min.time(), NY).replace(hour=12)
+        offset = int(noon.timestamp()) - 43200
+        streams.append(edges(db, now, now + HORIZON, offset, day.strftime("%Y%m%d")))
+    onboard, reached = {}, {}
+    best, history = now + HORIZON + 1, None
+    for dep, trip, seq, arr, a, b, pick, dropoff, offset in heapq.merge(*streams):
+        if dep >= best:
+            break
+        for rides in range(1, max_rides + 1):
+            run = (trip, offset, rides)
+            if run not in onboard:
+                label = ready.get((a, rides - 1))
+                if not pick or label is None or label[0] > dep:
+                    continue
+                onboard[run] = (seq, dep, label[1])
+            if not dropoff or arr >= reached.get((b, rides), best):
+                continue
+            reached[b, rides] = arr
+            first, depart, previous = onboard[run]
+            path = ((trip, first, seq, depart, arr), previous)
+            if b in ends and arr + ends[b] < best:
+                best, history = arr + ends[b], path
+            if rides < max_rides:
+                for other, walk in transfers(b):
+                    next_time = arr + max(60, walk)
+                    if next_time < ready.get((other, rides), (best,))[0]:
+                        ready[other, rides] = (next_time, path)
+    return finish_plan(db, starts, ends, now, best, history)
 
 
 @api.before_request
@@ -165,15 +220,22 @@ vehicle_cache = (0, [])
 vehicle_lock = Lock()
 
 
+@api.after_request
+def prevent_vehicle_cache(response):
+    if request.endpoint == "buses.vehicles":
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @api.get("/vehicles")
 def vehicles():
     global vehicle_cache
-    key = os.environ.get("MTA_BUS_TIME_API_KEY")
+    key = os.environ.get("MTA_BUS_TIME_API_KEY", "").strip()
     if not key or key.startswith("INSERT_"):
         return jsonify(available=False, reason="key", vehicles=[])
     with vehicle_lock:
         now = int(time.time())
-        if now - vehicle_cache[0] >= 30:
+        if now - vehicle_cache[0] >= 15:
             try:
                 res = requests.get("https://gtfsrt.prod.obanyc.com/vehiclePositions", params={"key":key}, timeout=7)
                 res.raise_for_status()
@@ -181,12 +243,20 @@ def vehicles():
                 feed.ParseFromString(res.content)
                 items = []
                 for entity in feed.entity:
+                    if not entity.HasField("vehicle"):
+                        continue
                     v = entity.vehicle
                     stamp = v.timestamp or feed.header.timestamp
-                    if v.HasField("position") and stamp and 0 <= now-stamp < 120:
+                    if v.HasField("position") and v.trip.route_id and stamp and -15 <= now-stamp < 180:
                         line = v.trip.route_id.split("_")[-1]
-                        items.append(dict(line=line, lat=v.position.latitude, lon=v.position.longitude, timestamp=stamp))
+                        # Stable vehicle identity is required across feed snapshots.
+                        vehicle_id = v.vehicle.id or entity.id
+                        if not vehicle_id:
+                            continue
+                        items.append(dict(id=str(vehicle_id), line=line, lat=v.position.latitude,
+                                          lon=v.position.longitude, timestamp=stamp))
                 vehicle_cache = (now, items)
             except (requests.RequestException, DecodeError):
                 return jsonify(available=False, reason="feed", vehicles=[])
-        return jsonify(available=True, vehicles=[v for v in vehicle_cache[1] if now-v["timestamp"] < 120])
+        current = [v for v in vehicle_cache[1] if -15 <= now-v["timestamp"] < 180]
+        return jsonify(available=bool(current), reason=None if current else "no_fresh_positions", vehicles=current)

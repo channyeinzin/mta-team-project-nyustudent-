@@ -7,14 +7,14 @@ const clock = (seconds) => new Date(seconds * 1000).toLocaleTimeString(language(
   hour: "numeric", minute: "2-digit",
 });
 
-export default function FastestRoute({ route }) {
+export default function FastestRoute({ route, compact = false }) {
   if (route === undefined) return null;
   const rides = route?.legs?.filter((leg) => leg.kind === "ride") || [];
 
   return (
-    <section className="picked mt-4 border-t border-gray-200 pt-3">
-      <h2 className="flex items-center gap-2 text-lg font-bold">
-        <GitBranch size={18} /> {t("Selected subway itinerary")} </h2>
+    <section className={compact ? "text-sm" : "picked mt-4 border-t border-gray-200 pt-3"}>
+      <h2 className={`flex items-center gap-2 font-bold ${compact ? "text-sm" : "text-lg"}`}>
+        <GitBranch size={compact ? 15 : 18} /> {t("Selected subway itinerary")} </h2>
 
       {route === null ? (
         <p className="mt-2 text-sm text-gray-500">{t("Finding live journey options…")}</p>
@@ -26,11 +26,11 @@ export default function FastestRoute({ route }) {
         </p>
       ) : (
         <>
-          {route.labels?.length > 0 && <p className="mt-1 text-xs font-semibold text-teal-600">{route.labels.map(t).join(" · ")}</p>}
-          <p className="mt-1 text-sm text-gray-600"> {t("About")} <b>{route.minutes} min</b> ·{" "}
+          {!compact && route.labels?.length > 0 && <p className="mt-1 text-xs font-semibold text-teal-600">{route.labels.map(t).join(" · ")}</p>}
+          {!compact && <p className="mt-1 text-sm text-gray-600"> {t("About")} <b>{route.minutes} min</b> ·{" "}
             {route.transfers === 0 ? t("no transfers") : `${route.transfers}${tr(" transfer", " transbordo")}${route.transfers > 1 ? "s" : ""}`}
-          </p>
-          {route.depart_time != null && (
+          </p>}
+          {!compact && route.depart_time != null && (
             <div className="mt-2 rounded-xl border border-gray-200 p-3 text-sm">
               <p className="font-semibold">{t("Next departure at")} {clock(route.depart_time)}</p>
               <p className="mt-1 text-xs text-gray-500">

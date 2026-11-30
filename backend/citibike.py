@@ -11,6 +11,7 @@ import time
 import requests
 
 import routing
+import nyc_boundary
 
 GBFS_BASE = "https://gbfs.citibikenyc.com/gbfs/en"
 CACHE_SECONDS = 60  # Citi Bike updates the feed about once a minute
@@ -51,9 +52,15 @@ def get_docks():
     """Every dock that is installed, with its live bike and space counts."""
     status = {s["station_id"]: s for s in _feed("station_status")}
     docks = []
+    try:
+        nyc_boundary.polygons()
+    except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+        raise CitiBikeError("NYC borough boundaries unavailable") from error
     for info in _feed("station_information"):
         live = status.get(info["station_id"])
         if not live or not live.get("is_installed"):
+            continue
+        if not nyc_boundary.contains(info["lon"], info["lat"]):
             continue
         docks.append({
             "id": info["station_id"],

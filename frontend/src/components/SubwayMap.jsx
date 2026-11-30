@@ -6,8 +6,6 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { LocateFixed, Maximize2, Minimize2, X } from "lucide-react";
 import { getSubwayRoutes, getSubwayStops, getSubwayTrains } from "../api.js";
-import BusMap from "./BusMap.jsx";
-import BikeDocks from "./BikeDocks.jsx";
 import RouteBullet from "./RouteBullet.jsx";
 
 const DARK_TEXT_ROUTES = ["N", "Q", "R", "W"];
@@ -309,7 +307,7 @@ export default function SubwayMap({ accessible, onCatalog, selectedStation, onSe
     }
 
     async function load() {
-      const routes = await getSubwayRoutes();
+      const routes = await getSubwayRoutes().catch(() => ({ type: "FeatureCollection", features: [] }));
       if (stopped) return;
       layers.current.routeLayer = L.geoJSON(routes, {
         style: (f) => ({ color: f.properties.color, weight: 4, opacity: 0.9, lineCap: "round" }),
@@ -570,8 +568,6 @@ export default function SubwayMap({ accessible, onCatalog, selectedStation, onSe
   return (
     <section className={`flex flex-col overflow-hidden bg-white shadow-sm ${fullScreen ? "fixed inset-0 z-40" : "h-full rounded-2xl"}`}>
       <style>{SELECTED_CSS}</style>
-      <BusMap key={"bus" + tripKey} map={mapInstance} streetRoute={streetRoute} onStreetRoute={onStreetRoute} />
-      <BikeDocks key={tripKey} map={mapInstance} streetRoute={streetRoute} onStreetRoute={onStreetRoute} />
       <div className={`relative min-h-0 flex-1 ${streetRoute ? "street-preview" : journeyActive ? "journey-preview" : ""}`}>
         <div ref={mapDiv} className="relative z-0 h-full w-full" />
         <button onClick={() => setFullScreen(!fullScreen)} title={fullScreen ? t("Exit full screen (Esc)") : t("Full screen map")}

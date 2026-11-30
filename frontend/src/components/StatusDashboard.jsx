@@ -5,6 +5,7 @@ import { t, language } from "../i18n.js";
 import { useEffect, useState } from "react";
 import { getStatus } from "../api.js";
 import RouteBullet from "./RouteBullet.jsx";
+import TranslatedAlert from "./TranslatedAlert.jsx";
 
 // Tailwind classes for each status. (Also used by the station card, ArrivalCards.jsx.)
 export const STATUS_STYLES = {
@@ -17,15 +18,8 @@ export const STATUS_STYLES = {
 
 // MTA alert text writes lines like "[N][R] trains are delayed".
 // This swaps each [N] for a little colored bullet.
-export function AlertText({ text, spanish, colors }) {
-  const parts = (language() === "es" && spanish ? spanish : text).split(/\[(\w+)\]/); // "[N] trains" -> ["", "N", " trains"]
-  return parts.map((part, i) =>
-    i % 2 === 1 ? (
-      <RouteBullet key={i} route={part} size="sm" {...colors[part]} />
-    ) : (
-      <span key={i}>{part}</span>
-    )
-  );
+export function AlertText(props) {
+  return <TranslatedAlert {...props} />;
 }
 
 // `bare`: leave out the box and title, when another section (App.jsx) already has them.

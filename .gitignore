@@ -12,5 +12,8 @@ frontend/dist/
 
 # Secrets (Firebase keys)
 .env
+.env.*
+!.env.example
+backend/.env.example
 
 .DS_Store

@@ -3,7 +3,8 @@ import { t, tr } from "../i18n.js";
 // cautions the backend derives from them (slippery platforms, reduced visibility).
 // The backend never turns weather into a numeric delay, so neither do we.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useId } from "react";
+import { CloudSun, ChevronDown } from "lucide-react";
 import { getWeather } from "../api.js";
 
 // Union Sq: a sensible default before you pick a station.
@@ -34,11 +35,11 @@ function ago(seconds) {
 }
 
 // `bare`: leave out the box and title, when another section (App.jsx) already has them.
-export default function WeatherCard({ station, bare = false }) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState("");
+function useWeather(station) {
+  const [snapshot, setSnapshot] = useState(null);
 
-  const place = station ? { name: station.name, lat: station.lat, lon: station.lon } : DEFAULT_PLACE;
+  const place = station && Number.isFinite(station.lat) && Number.isFinite(station.lon) ? { name: station.name, lat: station.lat, lon: station.lon } : DEFAULT_PLACE;
+  const key = `${place.lat},${place.lon}`;
 
   // Refresh when you pick a different station, and every 10 minutes.
   useEffect(() => {
@@ -48,10 +49,9 @@ export default function WeatherCard({ station, bare = false }) {
       getWeather(place.lat, place.lon)
         .then((result) => {
           if (!active) return;
-          setData(result);
-          setError("");
+          setSnapshot({ key, data: result, error: "" });
         })
-        .catch((err) => active && setError(err.message));
+        .catch((err) => active && setSnapshot({ key, data: null, error: err.message }));
     }
 
     load();
@@ -61,7 +61,46 @@ export default function WeatherCard({ station, bare = false }) {
       clearInterval(timer);
     };
   }, [place.lat, place.lon]);
+  const current = snapshot?.key === key ? snapshot : null;
+  return { place, data: current?.data || null, error: current?.error || "" };
+}
 
+export default function WeatherCard({ station, bare = false }) {
+  const weather = useWeather(station);
+  return <WeatherDetails {...weather} bare={bare} />;
+}
+
+export function HeaderWeather({ station }) {
+  const weather = useWeather(station);
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  const button = useRef(null);
+  const panelId = useId();
+  const w = !weather.error && weather.data?.available ? weather.data.weather : null;
+  useEffect(() => {
+    if (!open) return;
+    function outside(e) { if (!box.current?.contains(e.target)) setOpen(false); }
+    function escape(e) { if (e.key === "Escape") { setOpen(false); button.current?.focus(); } }
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
+  }, [open]);
+  return <div ref={box} className="relative shrink-0">
+    <button ref={button} type="button" onClick={() => setOpen(v => !v)} aria-label={tr("Weather conditions", "Condiciones meteorológicas")} aria-expanded={open} aria-controls={panelId}
+      title={w ? `${t(w.condition)} · ${weather.place.name}` : t("Weather")}
+      className="flex items-center gap-1.5 rounded-xl border border-gray-300 px-2 py-1.5 text-sm hover:bg-gray-100 sm:px-3">
+      {w ? <span className="text-lg leading-none" aria-hidden="true">{icon(w.weather_code)}</span> : <CloudSun size={18} aria-hidden="true" />}
+      <span className="whitespace-nowrap font-semibold">{w ? `${toF(w.temperature_c)}°F` : "—"}</span>
+      <ChevronDown size={13} aria-hidden="true" className={`hidden sm:block ${open ? "rotate-180" : ""}`} />
+    </button>
+    {open && <div id={panelId} className="fixed left-4 right-4 top-16 z-[1000] rounded-2xl border border-gray-200 bg-white p-4 shadow-xl sm:absolute sm:top-full sm:left-auto sm:right-0 sm:mt-2 sm:w-80" role="region" aria-label={t("Weather")}>
+      <div className="mb-2 flex items-center justify-between gap-2"><h2 className="font-bold">{t("Weather")}</h2><button type="button" onClick={() => { setOpen(false); button.current?.focus(); }} className="text-xs text-gray-600">{tr("Close", "Cerrar")}</button></div>
+      <WeatherDetails {...weather} bare />
+    </div>}
+  </div>;
+}
+
+function WeatherDetails({ place, data, error, bare }) {
   if (error) {
     return (
       <section className={bare ? "" : "rounded-2xl bg-white p-4 shadow-sm"}>

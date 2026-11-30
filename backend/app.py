@@ -32,6 +32,8 @@ import os
 import taxi
 import citibike
 import buses
+import alert_translation
+import multimodal
 import time
 import routing
 import requests
@@ -45,6 +47,8 @@ import mta
 
 app = Flask(__name__)
 app.register_blueprint(buses.api)
+app.register_blueprint(alert_translation.api)
+app.register_blueprint(multimodal.api)
 app.json.compact = True  # no extra spaces in JSON: smaller and faster to send
 
 # Allow the Vercel frontend to call this API in production.
@@ -409,7 +413,7 @@ def compare_commute():
 
     # --- Citi Bike: walk to a dock, ride, walk the rest ---
     try:
-        bike = citibike.plan_ride(start, end)
+        bike = citibike.plan_ride(start, end) if request.args.get("include_bike", "1") != "0" else {"available": False, "reason": "Not requested"}
     except citibike.CitiBikeError as error:
         app.logger.warning("Citi Bike unavailable: %s", error)
         bike = {"available": False, "reason": "Citi Bike data temporarily unavailable"}
@@ -512,7 +516,7 @@ def subway_stops():
         for s in database.get_all_stations()
     ]
     response = jsonify({"type": "FeatureCollection", "features": features})
-    response.headers["Cache-Control"] = "public, max-age=86400"
+    response.headers["Cache-Control"] = "public, max-age=300" if any(f["properties"].get("ada") == "1" for f in features) else "no-store"
     return response
 
 

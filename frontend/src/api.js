@@ -7,12 +7,14 @@ function apiUrl(path) {
   return API_BASE_URL + path;
 }
 
-async function getJson(url) {
-  const response = await fetch(apiUrl(url));
-  const data = await response.json();
+async function getJson(url, options) {
+  const response = await fetch(apiUrl(url), options);
+  let data;
+  try { data = await response.json(); } catch {
+    throw new Error(`${url.split("?")[0]}: HTTP ${response.status} (invalid response)`);
+  }
   if (!response.ok) {
-    // The backend always sends { "error": "..." } when something goes wrong.
-    throw new Error(data.error || "Something went wrong");
+    throw new Error(data.error || `${url.split("?")[0]}: HTTP ${response.status}`);
   }
   return data;
 }
@@ -38,9 +40,9 @@ export const getFastestRoute = (fromId, toId) =>
   getJson(`/api/route?from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`);
 
 // FR-04/FR-05: subway vs taxi vs walking for the same journey.
-export const compareCommute = (fromId, toId, lang = "en") =>
+export const compareCommute = (fromId, toId, lang = "en", includeBike = true) =>
   getJson(
-    `/api/commute/compare?lang=${lang}&from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`
+    `/api/commute/compare?lang=${lang}&include_bike=${Number(includeBike)}&from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`
   );
 
 // FR-06: current conditions. The backend answers 503 with a usable body
@@ -58,7 +60,7 @@ export const getWeather = async (lat, lon) => {
 // Map data (GeoJSON)
 export const getSubwayRoutes = () => getJson("/api/subway/routes");
 
-export const getSubwayStops = () => getJson("/api/subway/stops");
+export const getSubwayStops = () => getJson("/api/subway/stops", { cache: "no-store" });
 
 export const getSubwayTrains = () => getJson("/api/subway/trains");
 
@@ -69,3 +71,18 @@ export const getBusStops = () => getJson("/api/bus/stops");
 export const getBusVehicles = () => getJson("/api/bus/vehicles");
 export const getBusPlan = (from, to, endpoints) =>
   getJson("/api/bus/plan?" + new URLSearchParams({ from, to, endpoints }));
+
+// Street-mode endpoints accept geographic coordinates, not subway station IDs.
+const placeParams = (from, to) => new URLSearchParams({ from_lat: from.lat, from_lon: from.lon, to_lat: to.lat, to_lon: to.lon });
+export const searchPlaces = (query, focus) => {
+  const params = new URLSearchParams({ q: query });
+  if (focus) { params.set("focus_lat", focus.lat); params.set("focus_lon", focus.lon); }
+  return getJson("/api/places?" + params);
+};
+export const planStreetTrip = (mode, from, to) => getJson(`/api/${mode === "bus" ? "bus" : "citibike"}/address-plan?` + placeParams(from, to));
+export const getTaxiEstimate = (from, to) => getJson("/api/taxi/estimate?" + placeParams(from, to));
+export const getBusLines = () => getJson("/api/bus/lines");
+export const getBusLine = (line) => getJson("/api/bus/line?" + new URLSearchParams({ line }));
+export const getBusStatus = () => getJson("/api/bus/status");
+
+export const translateAlert = (text) => getJson("/api/alerts/translate?" + new URLSearchParams({ q: text }));

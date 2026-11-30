@@ -15,6 +15,9 @@ import math
 import os
 import re
 import sqlite3
+import time
+from threading import Lock
+import requests
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "subway.db")
 
@@ -42,6 +45,33 @@ try:
         ACCESS = json.load(_file)
 except (OSError, ValueError):
     ACCESS = {}
+
+# The importer normally produces station_access.json. Recover its ADA field if a
+# deployment was built without the generated artifact. Never infer accessibility.
+_access_lock = Lock()
+_access_attempt = 0
+
+
+def ensure_access():
+    global _access_attempt
+    if any(str(item.get("ada")) == "1" for item in ACCESS.values()):
+        return
+    with _access_lock:
+        if any(str(item.get("ada")) == "1" for item in ACCESS.values()) or time.monotonic() - _access_attempt < 60 and _access_attempt:
+            return
+        _access_attempt = time.monotonic()
+        try:
+            response = requests.get("https://data.ny.gov/resource/39hk-dx4f.json", params={"$select": "gtfs_stop_id,ada", "$limit": 2000}, timeout=6)
+            response.raise_for_status()
+            rows = response.json()
+            fresh = {str(row["gtfs_stop_id"]): str(row["ada"]) for row in rows if str(row.get("ada")) in ("0", "1", "2") and row.get("gtfs_stop_id")}
+            if not any(value == "1" for value in fresh.values()):
+                return
+            for sid, ada in fresh.items():
+                ACCESS.setdefault(sid, {}).update(ada=ada)
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            pass
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS routes (
@@ -92,6 +122,7 @@ def get_routes():
 
 
 def get_all_stations():
+    ensure_access()
     with connect() as conn:
         rows = conn.execute("SELECT * FROM stations").fetchall()
     return [station_to_dict(row) for row in rows]
@@ -118,6 +149,7 @@ def get_transfers():
 
 
 def get_station(station_id):
+    ensure_access()
     with connect() as conn:
         row = conn.execute("SELECT * FROM stations WHERE id = ?", (station_id,)).fetchone()
     return station_to_dict(row) if row else None
@@ -170,6 +202,7 @@ def search_stations(query, limit=10, accessible=False):
 
 def nearby_stations(lat, lon, limit=5):
     """The stations closest to a point, with distance in miles."""
+    ensure_access()
     with connect() as conn:
         rows = conn.execute("SELECT * FROM stations").fetchall()
 
@@ -185,6 +218,8 @@ def station_to_dict(row):
     station["routes"] = station["routes"].split()  # "1 2 3" -> ["1", "2", "3"]
     station["borough"] = BOROUGHS.get(station["id"])  # "Manhattan", or None if unknown
     station.update(ACCESS.get(station["id"], {}))
+    if station.get("ada") is not None:
+        station["ada"] = str(station["ada"]).strip()
     return station
 
 
