@@ -60,3 +60,13 @@
 .dark .leaflet-container {
   background: #0d1117;
 }
+
+/* NYC Mole: hide sidebar scrollbar without disabling scrolling. */
+@media (min-width: 64rem) {
+  .mole-sidebar {
+    scrollbar-width: none;
+    scrollbar-gutter: auto;
+    -ms-overflow-style: none;
+  }
+  .mole-sidebar::-webkit-scrollbar { display: none; }
+}

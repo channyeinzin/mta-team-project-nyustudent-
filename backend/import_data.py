@@ -178,8 +178,23 @@ def save_boroughs():
     print("Downloading station boroughs...")
     response = requests.get(BOROUGHS_URL, timeout=60)
     response.raise_for_status()
-    rows = csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
-    boroughs = {row["GTFS Stop ID"]: BOROUGH_NAMES[row["Borough"]] for row in rows}
+    rows = list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+    access = {row["GTFS Stop ID"]: {"ada": row.get("ADA"), "entrances": []} for row in rows}
+    try:
+        equipment = requests.get("https://data.ny.gov/api/views/i9wp-a4ja/rows.csv", timeout=30)
+        equipment.raise_for_status()
+        for entry in csv.DictReader(io.StringIO(equipment.content.decode("utf-8-sig"))):
+            station = access.get(entry.get("GTFS Stop ID"))
+            kind = entry.get("Entrance Type", "").lower()
+            if station:
+                for facility in ("elevator", "escalator"):
+                    if facility in kind and facility not in station["entrances"]:
+                        station["entrances"].append(facility)
+    except requests.RequestException as error:
+        print(f"Entrance inventory unavailable: {error}")
+    with open(database.ACCESS_PATH, "w") as file:
+        json.dump(access, file, sort_keys=True)
+    boroughs = {row["GTFS Stop ID"]: BOROUGH_NAMES.get(row["Borough"], row["Borough"]) for row in rows}
     with open(database.BOROUGHS_PATH, "w") as file:
         json.dump(boroughs, file, indent=0, sort_keys=True)
     print(f"Saved the borough of {len(boroughs)} stations to {database.BOROUGHS_PATH}")

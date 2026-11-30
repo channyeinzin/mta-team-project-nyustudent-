@@ -31,6 +31,9 @@ Notes:
 import os
 import taxi
 import citibike
+import buses
+import alert_translation
+import multimodal
 import time
 import routing
 import requests
@@ -43,6 +46,9 @@ import dijkstra
 import mta
 
 app = Flask(__name__)
+app.register_blueprint(buses.api)
+app.register_blueprint(alert_translation.api)
+app.register_blueprint(multimodal.api)
 app.json.compact = True  # no extra spaces in JSON: smaller and faster to send
 
 # Allow the Vercel frontend to call this API in production.
@@ -97,6 +103,28 @@ def status():
 
     return jsonify({"updated_at": int(time.time()), "lines": lines})
 
+@app.get("/api/citibike/docks")
+def bike_docks():
+    try:
+        return jsonify({"docks": citibike.get_docks()})
+    except citibike.CitiBikeError:
+        return jsonify({"error": "Dock data unavailable"}), 503
+
+
+@app.get("/api/citibike/ride")
+def bike_ride():
+    try:
+        docks = {str(d["id"]): d for d in citibike.get_docks()}
+    except citibike.CitiBikeError:
+        return jsonify({"error": "Dock data unavailable"}), 503
+    pickup, dropoff = (docks.get(request.args.get(key)) for key in ("from", "to"))
+    if not pickup or not dropoff or pickup["id"] == dropoff["id"]:
+        return jsonify({"error": "Choose two different docks"}), 400
+    if not pickup["bikes"] or not dropoff["spaces"]:
+        return jsonify({"error": "Bike or return space no longer available"}), 409
+    return jsonify(citibike.ride_between(pickup, dropoff))
+
+
 @app.get("/api/routes")
 def routes():
     return jsonify({"routes": list(ROUTES.values())})
@@ -124,7 +152,7 @@ def stations():
     query = request.args.get("q", "").strip()
     if not query:
         return jsonify({"error": "Add a search, e.g. /api/stations?q=union"}), 400
-    return jsonify({"stations": database.search_stations(query)})
+    return jsonify({"stations": database.search_stations(query, accessible=request.args.get("accessible") == "1")})
 
 
 @app.get("/api/stations/nearby")
@@ -298,7 +326,7 @@ def compare_commute():
     # --- Walking route ---
     try:
         walking = routing.get_route(
-            start, end, "foot-walking"
+            start, end, "foot-walking", **({"language": "es"} if request.args.get("lang") == "es" else {})
         )
 
         walking["available"] = True
@@ -385,7 +413,7 @@ def compare_commute():
 
     # --- Citi Bike: walk to a dock, ride, walk the rest ---
     try:
-        bike = citibike.plan_ride(start, end)
+        bike = citibike.plan_ride(start, end) if request.args.get("include_bike", "1") != "0" else {"available": False, "reason": "Not requested"}
     except citibike.CitiBikeError as error:
         app.logger.warning("Citi Bike unavailable: %s", error)
         bike = {"available": False, "reason": "Citi Bike data temporarily unavailable"}
@@ -484,11 +512,11 @@ def subway_routes():
 @app.get("/api/subway/stops")
 def subway_stops():
     features = [
-        point(s["lon"], s["lat"], {"id": s["id"], "name": s["name"], "borough": s["borough"], "routes": s["routes"]})
+        point(s["lon"], s["lat"], {k: v for k, v in s.items() if k not in ("lat", "lon")})
         for s in database.get_all_stations()
     ]
     response = jsonify({"type": "FeatureCollection", "features": features})
-    response.headers["Cache-Control"] = "public, max-age=86400"
+    response.headers["Cache-Control"] = "public, max-age=300" if any(f["properties"].get("ada") == "1" for f in features) else "no-store"
     return response
 
 

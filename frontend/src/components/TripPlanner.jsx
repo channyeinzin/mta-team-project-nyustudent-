@@ -1,14 +1,18 @@
+import { t, tr, language } from "../i18n.js";
 // Person 4: trip planner — choose stations and show live subway, walk, Citi Bike and taxi options.
 import { useEffect, useState } from "react";
 import { compareCommute } from "../api.js";
-import { AlertCircle, ArrowUpDown, Bike, CarFront, Footprints, LocateFixed, Sparkle } from "lucide-react";
+import { AlertCircle, ArrowUpDown, CarFront, Footprints, LocateFixed, Sparkle } from "lucide-react";
 import RouteBullet from "./RouteBullet.jsx";
 import FastestRoute from "./FastestRoute.jsx";
+import RouteCard from "./RouteCard.jsx";
 import StationInput from "./StationInput.jsx";
+import ModeComparisons from "./ModeComparisons.jsx";
+import { placeKey } from "../useStreetOptions.js";
 import { AlertText } from "./StatusDashboard.jsx";
 
 const clock = (seconds) =>
-  new Date(seconds * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  new Date(seconds * 1000).toLocaleTimeString(language(), { hour: "numeric", minute: "2-digit" });
 
 const stationId = (id) => String(id ?? "").replace(/[NS]$/, "");
 const normalizeName = (name) => String(name ?? "")
@@ -66,43 +70,39 @@ function getStationAlerts(from, to, statusFor, selectedRoute) {
     Number(b.exact) - Number(a.exact));
 }
 
-function TripOption({ option, selected, onSelect, streetRoute }) {
+function TripOption({ option, selected, onSelect, streetRoute, details }) {
   const rides = option.legs.filter((leg) => leg.kind === "ride");
   const active = selected && !streetRoute;
   const leavesIn = option.depart_time == null ? null : Math.max(0, Math.ceil((option.depart_time * 1000 - Date.now()) / 60000));
   return (
-    <button type="button" aria-pressed={active} onClick={() => onSelect(option)}
-      className={`w-full rounded-xl border p-3 text-left transition ${active ? "border-teal-500 ring-1 ring-teal-500" : "border-gray-300 hover:border-teal-500"}`}>
+    <RouteCard mode="train" active={active} onSelect={() => onSelect(option)} details={details}>
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <span className="text-xs font-semibold text-teal-600">{option.labels?.join(" · ") || "Alternative"}</span>
-        <span className="text-xs font-semibold">{active ? "Selected on map" : "View route"}</span>
+        <span className="text-xs font-semibold text-teal-600">{option.labels?.map(t).join(" · ") || t("Alternative")}</span>
+        <span className="text-xs font-semibold">{active ? t("Selected on map") : t("View route")}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {rides.map((leg, i) => <span key={i} className="flex items-center gap-1.5">
           {i > 0 && <span aria-hidden="true">→</span>}
           <RouteBullet route={leg.line} color={leg.color} textColor={leg.text_color} size="sm" />
         </span>)}
-        {!rides.length && <span>Walk between connected stations</span>}
+        {!rides.length && <span>{t("Walk between connected stations")}</span>}
         <b className="ml-auto">{option.minutes} min</b>
       </div>
       <p className="mt-2 text-xs text-gray-500">
-        {option.transfers === 0 ? "No transfers" : `${option.transfers} transfer${option.transfers === 1 ? "" : "s"}`}
-        {leavesIn !== null && ` · Departs ${clock(option.depart_time)} (${leavesIn} min)`}
-        {option.arrive_time != null && ` · Arrives ${clock(option.arrive_time)}`}
+        {option.transfers === 0 ? t("No transfers") : `${option.transfers}${tr(" transfer", " transbordo")}${option.transfers === 1 ? "" : "s"}`}
+        {leavesIn !== null && `${tr(" · Departs ", " · Sale a las ")}${clock(option.depart_time)} (${leavesIn} min)`}
+        {option.arrive_time != null && `${tr(" · Arrives ", " · Llega a las ")}${clock(option.arrive_time)}`}
       </p>
-    </button>
+    </RouteCard>
   );
 }
 
-export default function TripPlanner({ selectedRoute, options, onSelectRoute, selectionNotice, streetRoute, onStreetRoute, from, to, onFromChange, onToChange, routeColors, isSavedTrip, onToggleTrip, myLocation, statusFor, alertColors }) {
+export default function TripPlanner({ accessible, accessControl, sharedFrom, sharedTo, onMode, onSwapShared, projectionNotice, projectionPending, selectedRoute, options, onSelectRoute, selectionNotice, streetRoute, onStreetRoute, from, to, onFromChange, onToChange, routeColors, isSavedTrip, onToggleTrip, myLocation, statusFor, alertColors }) {
   const nearest = myLocation.nearby[0] ?? null;
   const [comparison, setComparison] = useState(null);
   const [comparisonError, setComparisonError] = useState(false);
   const walking = comparison?.walking;
   const taxi = comparison?.taxi;
-  const bike = comparison?.citibike;
-  // Fastest live subway option, so the bike row can say when riding beats it.
-  const subwayMinutes = Math.min(...(comparison?.subway?.options || []).map((o) => o.total_eta_min));
   const validTrip = from && to && from.id !== to.id;
   const stationAlerts = getStationAlerts(from, to, statusFor, selectedRoute);
   const stationAlertKeys = new Set(stationAlerts.map((alert) => alert.id || `${alert.type}:${alert.text}`));
@@ -120,20 +120,32 @@ export default function TripPlanner({ selectedRoute, options, onSelectRoute, sel
     setComparisonError(false);
     if (!from || !to || from.id === to.id) return;
     let active = true;
-    compareCommute(from.id, to.id)
+    compareCommute(from.id, to.id, language(), false)
       .then((data) => { if (active) setComparison(data); })
       .catch(() => { if (active) setComparisonError(true); });
     return () => { active = false; };
-  }, [from, to]);
+  }, [from, to, language()]);
+
+  const journeyAlertDetails = journeyAlerts.size > 0 && (
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer font-semibold">{t("Service alerts for the selected journey")}</summary>
+          {[...journeyAlerts.values()].map((alert) => (
+            <div key={alert.id || `${alert.type}:${alert.text}`} className="mt-2 flex gap-2">
+              <AlertCircle size={16} className="mt-1 shrink-0 text-red-600" />
+              <div><b>{alert.route} · {t(alert.type)}</b><p className="leading-6"><AlertText spanish={alert.text_es} text={alert.text} colors={alertColors} /></p></div>
+            </div>
+          ))}
+        </details>
+      );
 
   function routeButton(mode, coordinates) {
     if (!coordinates || coordinates.length < 2) return null;
-    const selected = streetRoute?.mode === mode;
+    const selected = streetRoute?.mode === mode && !streetRoute.customDock;
     return (
       <button type="button" aria-pressed={selected}
         className="shrink-0 rounded-lg border border-gray-300 px-3 py-1.5 font-semibold"
         onClick={() => onStreetRoute(selected ? null : { mode, coordinates })}>
-        {selected ? "Hide" : "View"} {{ walking: "walk", bike: "ride" }[mode] ?? "taxi"}
+        {selected ? t("Hide") : t("View")} {{ walking: t("walk"), bike: t("ride") }[mode] ?? t("taxi")}
       </button>
     );
   }
@@ -144,38 +156,42 @@ export default function TripPlanner({ selectedRoute, options, onSelectRoute, sel
   }
 
   function swap() {
-    onFromChange(to);
-    onToChange(from);
+    if (onSwapShared) onSwapShared();
+    else { onFromChange(to); onToChange(from); }
   }
 
   return (
     <section className="rounded-2xl bg-white p-4 shadow-sm">
-      <h2 className="mb-3 text-lg font-bold">Plan a trip</h2>
+      <h2 className="mb-3 text-lg font-bold">{t("Plan a trip")}</h2>
 
       <div className="space-y-2">
-        <StationInput label="From" station={from} onChange={onFromChange} routeColors={routeColors}>
-          <button onClick={startFromMyLocation} title="Start from the station nearest me (GPS)"
+        <StationInput accessible={accessible} label={t("From")} station={from} onChange={onFromChange} routeColors={routeColors}>
+          <button onClick={startFromMyLocation} title={t("Start from the station nearest me (GPS)")}
             className="rounded-xl border border-gray-300 px-3 py-2 hover:bg-gray-100">
             <LocateFixed size={18} />
           </button>
         </StationInput>
-        <StationInput label="To" station={to} onChange={onToChange} routeColors={routeColors}>
-          <button onClick={swap} title="Swap start and destination"
+        <StationInput accessible={accessible} label={t("To")} station={to} onChange={onToChange} routeColors={routeColors}>
+          <button onClick={swap} title={t("Swap start and destination")}
             className="rounded-xl border border-gray-300 px-3 py-2 hover:bg-gray-100">
             <ArrowUpDown size={18} />
           </button>
         </StationInput>
       </div>
 
+      {accessControl}
+      {projectionNotice && <p className="mt-2 text-xs text-gray-600">{tr("Nearest subway stations", "Estaciones de metro más cercanas")}: {projectionNotice}</p>}
+      {projectionPending && <p className="mt-2 text-xs text-gray-600">{tr("Finding a suitable subway station for the selected place…", "Buscando una estación de metro adecuada…")}</p>}
+
       {stationAlerts.length > 0 && (
-        <section aria-label="Service alerts at selected stations" className="mt-3 space-y-2" role="status">
+        <section aria-label={t("Service alerts at selected stations")} className="mt-3 space-y-2" role="status">
           {stationAlerts.map((alert) => (
             <div key={alert.id || `${alert.type}:${alert.text}`} className="flex gap-2 rounded-xl border border-red-300 p-3 text-sm">
               <AlertCircle size={20} className="mt-0.5 shrink-0 text-red-600" aria-hidden="true" />
               <div className="min-w-0">
                 <p className="font-semibold text-red-600">{[...alert.stations].join(" / ")} · {[...alert.routes].join(", ")}</p>
-                <p className="mt-0.5 text-xs font-semibold">{alert.type}{!alert.exact && " · Station mentioned in alert"}</p>
-                <p className="mt-1 leading-6"><AlertText text={alert.text || "Service disruption reported."} colors={alertColors} /></p>
+                <p className="mt-0.5 text-xs font-semibold">{t(alert.type)}{!alert.exact && tr(" · Station mentioned in alert", " · Estación mencionada en la alerta")}</p>
+                <p className="mt-1 leading-6"><AlertText spanish={alert.text_es} text={alert.text || "Service disruption reported."} colors={alertColors} /></p>
               </div>
             </div>
           ))}
@@ -186,85 +202,62 @@ export default function TripPlanner({ selectedRoute, options, onSelectRoute, sel
         <button onClick={() => onToggleTrip(from, to)}
           className="mt-3 flex items-center gap-1.5 rounded-xl border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-100">
           <Sparkle size={14} className={isSavedTrip(from, to) ? "fill-current" : ""} />
-          {isSavedTrip(from, to) ? "Saved trip" : "Save trip"}
+          {isSavedTrip(from, to) ? t("Saved trip") : t("Save trip")}
         </button>
       )}
 
-      {myLocation.status === "finding" && !from && <p className="mt-3 text-sm text-gray-500">Finding your location…</p>}
-      {myLocation.status === "error" && !from && <p className="mt-3 text-sm text-gray-500">Location not available. Type your start station instead.</p>}
-      {!from && !to && myLocation.status === "off" && <p className="mt-3 text-sm text-gray-500">Tap the GPS button to start from the station nearest you, or tap a station on the map.</p>}
-      {from && to && from.id === to.id && <p className="mt-3 text-sm text-gray-600">Select a different destination.</p>}
+      {myLocation.status === "finding" && !from && <p className="mt-3 text-sm text-gray-500">{t("Finding your location…")}</p>}
+      {myLocation.status === "error" && !from && <p className="mt-3 text-sm text-gray-500">{t("Location not available. Type your start station instead.")}</p>}
+      {!from && !to && myLocation.status === "off" && <p className="mt-3 text-sm text-gray-500">{t("Tap the GPS button to start from the station nearest you, or tap a station on the map.")}</p>}
+      {from && to && from.id === to.id && <p className="mt-3 text-sm text-gray-600">{t("Select a different destination.")}</p>}
 
       {validTrip && options.length > 0 && (
-        <section className="mt-4 space-y-2" aria-label="Selectable subway itineraries">
-          <h3 className="font-bold">{options.length === 1 ? "Subway route" : `Subway route options (${options.length})`}</h3>
-          <p className="text-xs text-gray-500">{options.length === 1 ? "Best available route from live train predictions." : "Choose fewer transfers or an earlier arrival. Select a route to view its map and itinerary."}</p>
-          {selectionNotice && <p role="status" className="text-xs text-gray-600">{selectionNotice}</p>}
-          {options.map((option) => <TripOption key={option.id} option={option}
-            selected={selectedRoute?.id === option.id} onSelect={onSelectRoute} streetRoute={streetRoute} />)}
+        <section className="mt-4 space-y-2" aria-label={t("Selectable subway itineraries")}>
+          <h3 className="font-bold">{options.length === 1 ? t("Subway route") : `${tr("Subway route options", "Opciones de metro")} (${options.length})`}</h3>
+          <p className="text-xs text-gray-500">{options.length === 1 ? t("Best available route from live train predictions.") : t("Choose fewer transfers or an earlier arrival. Select a route to view its map and itinerary.")}</p>
+          {selectionNotice && <p role="status" className="text-xs text-gray-600">{t(selectionNotice)}</p>}
+          {options.map((option) => <TripOption key={`${from.id}:${to.id}:${option.id}`} option={option}
+            selected={selectedRoute?.id === option.id} onSelect={onSelectRoute} streetRoute={streetRoute}
+            details={<><FastestRoute route={option} compact />{selectedRoute?.id === option.id && journeyAlertDetails}</>} />)}
         </section>
       )}
-      {validTrip && <FastestRoute route={selectedRoute} />}
-      {validTrip && journeyAlerts.size > 0 && (
-        <details className="mt-3 text-sm">
-          <summary className="cursor-pointer font-semibold">Service alerts for the selected journey</summary>
-          {[...journeyAlerts.values()].map((alert) => (
-            <div key={alert.id || `${alert.type}:${alert.text}`} className="mt-2 flex gap-2">
-              <AlertCircle size={16} className="mt-1 shrink-0 text-red-600" />
-              <div><b>{alert.route} · {alert.type}</b><p className="leading-6"><AlertText text={alert.text} colors={alertColors} /></p></div>
-            </div>
-          ))}
-        </details>
-      )}
+      {validTrip && options.length === 0 && <FastestRoute route={selectedRoute} />}
+      {validTrip && options.length === 0 && journeyAlertDetails}
 
-      {comparison && (
+      {(comparison || placeKey(sharedFrom, sharedTo)) && (
         <section className="mt-4 border-t border-gray-200 pt-3 text-sm">
-          <h3 className="mb-1 font-bold">Compare</h3>
+          <h3 className="mb-1 font-bold">{t("Compare")}</h3>
+          {comparison && <>
+          {projectionNotice && <p className="text-xs text-gray-600">{tr("Walking and taxi estimates use the subway stations.", "Las estimaciones a pie y en taxi usan las estaciones de metro.")}</p>}
           <div className="flex items-center gap-2 py-2">
             <Footprints size={16} aria-hidden="true" />
-            <div className="flex-1"><b>Walk</b><p>{walking?.available
-              ? `About ${Math.round(walking.total_eta_min)} min · ${walking.distance_miles} mi · Free`
-              : "Walking estimate unavailable"}</p></div>
+            <div className="flex-1"><b>{t("Walk")}</b><p>{walking?.available
+              ? `${tr("About ", "Aprox. ")}${Math.round(walking.total_eta_min)} min · ${walking.distance_miles} mi${tr(" · Free", " · Gratis")}`
+              : t("Walking estimate unavailable")}</p></div>
             {routeButton("walking", walking?.coordinates)}
           </div>
-          {walking?.estimate_only && <p className="text-xs">Estimated from distance. Walking directions unavailable.</p>}
+          {walking?.estimate_only && <p className="text-xs">{t("Estimated from distance. Walking directions unavailable.")}</p>}
           {streetRoute?.mode === "walking" && (
-            walking?.steps?.length ? <ol aria-label="Walking directions" className="mb-2 list-decimal space-y-1 pl-6">
+            walking?.steps?.length ? <ol aria-label={t("Walking directions")} className="mb-2 list-decimal space-y-1 pl-6">
               {walking.steps.map((step, i) => <li key={i}>{step.instruction}
                 {step.distance_m > 0 && ` · ${Math.round(step.distance_m)} m`}</li>)}
-            </ol> : <p className="text-xs">Turn-by-turn directions unavailable.</p>
+            </ol> : <p className="text-xs">{t("Turn-by-turn directions unavailable.")}</p>
           )}
-          <div className="flex items-center gap-2 border-t border-gray-200 py-2">
-            <Bike size={16} aria-hidden="true" />
-            <div className="flex-1"><b>Citi Bike</b>
-              {bike?.available && bike.total_eta_min < subwayMinutes &&
-                <span className="ml-2 rounded bg-green-100 px-1.5 py-0.5 text-xs font-semibold text-green-800">Faster than subway</span>}
-              {bike?.available && taxi?.available && bike.price_usd < taxi.fare.min_usd &&
-                <span className="ml-2 rounded bg-green-100 px-1.5 py-0.5 text-xs font-semibold text-green-800">Cheaper than taxi</span>}
-              <p>{bike?.available
-                ? `About ${Math.round(bike.total_eta_min)} min · ${bike.distance_miles} mi · $${bike.price_usd.toFixed(2)}`
-                : bike?.reason || "Citi Bike estimate unavailable"}</p></div>
-            {routeButton("bike", bike?.coordinates)}
-          </div>
-          {streetRoute?.mode === "bike" && bike?.available && <p className="text-xs">
-            Pick up at {bike.pickup.name} ({bike.pickup.bikes} bikes, {bike.pickup.ebikes} e-bikes, {Math.round(bike.walk_to_dock_min)} min walk).
-            Dock at {bike.dropoff.name} ({bike.dropoff.spaces} spaces, {Math.round(bike.walk_from_dock_min)} min walk).
-            {bike.estimate_only && " Ride time estimated from distance."} {bike.price_note}.
-          </p>}
+          </>}
+          <ModeComparisons from={sharedFrom} to={sharedTo} mode="train" onMode={onMode}/>
+          {comparison && <>
           <div className="flex items-center gap-2 border-t border-gray-200 py-2">
             <CarFront size={16} aria-hidden="true" />
-            <div className="flex-1"><b>Yellow taxi</b><p>{taxi?.available
-              ? `About ${Math.round(taxi.total_eta_min)} min · $${taxi.fare.min_usd.toFixed(2)}–$${taxi.fare.max_usd.toFixed(2)} est.`
-              : "Taxi estimate unavailable"}</p></div>
+            <div className="flex-1"><b>{t("Yellow taxi")}</b><p>{taxi?.available
+              ? `${tr("About ", "Aprox. ")}${Math.round(taxi.total_eta_min)} min · $${taxi.fare.min_usd.toFixed(2)}–$${taxi.fare.max_usd.toFixed(2)} est.`
+              : t("Taxi estimate unavailable")}</p></div>
             {routeButton("taxi", comparison.driving?.coordinates)}
           </div>
-          {streetRoute?.mode === "taxi" && taxi?.available && <p className="text-xs">
-            Includes {taxi.pickup_assumption_min} min for pickup. Your driver may take a different route.
-            Fare excludes tips, tolls, congestion charges and special fares.
-          </p>}
+          {streetRoute?.mode === "taxi" && taxi?.available && <p className="text-xs"> {t("Includes")} {taxi.pickup_assumption_min} {t("min for pickup. Your driver may take a different route. Fare excludes tips, tolls, congestion charges and special fares.")} </p>}
+          </>}
         </section>
       )}
-      {comparisonError && <p className="mt-3 text-sm text-gray-600">Walking, Citi Bike and taxi estimates unavailable.</p>}
+      {comparisonError && <p className="mt-3 text-sm text-gray-600">{tr("Walking and taxi estimates unavailable.", "Estimaciones a pie y en taxi no disponibles.")}</p>}
     </section>
   );
 }

@@ -30,7 +30,7 @@ def estimate_walk(start, end):
     }
 
 
-def get_route(start, end, profile):
+def get_route(start, end, profile, language="en"):
     """Retrieve route distance and duration from openrouteservice."""
     api_key = os.environ.get("ORS_API_KEY")
 
@@ -44,6 +44,7 @@ def get_route(start, end, profile):
             "Content-Type": "application/json",
         },
         json={
+            "language": language,
             "instructions": profile == "foot-walking",
             "coordinates": [
                 [start["lon"], start["lat"]],

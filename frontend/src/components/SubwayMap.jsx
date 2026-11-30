@@ -1,3 +1,4 @@
+import { t, tr, language } from "../i18n.js";
 // Person 3: the live subway map. A selected itinerary is drawn in its own
 // Leaflet pane so the entire background network can be dimmed independently.
 import { useEffect, useRef, useState } from "react";
@@ -111,7 +112,7 @@ function stationRadius(zoom) {
   return 2;
 }
 
-export default function SubwayMap({ selectedStation, onSelectStation, myLocation, journey, streetRoute, onBackToSubway, theme = "light" }) {
+export default function SubwayMap({ accessible, onCatalog, selectedStation, onSelectStation, myLocation, journey, streetRoute, onBackToSubway, tripKey, onStreetRoute, theme = "light" }) {
   const journeyActive = Boolean(!streetRoute && journey?.some((leg) => leg.points?.length > 1));
   const previewActive = useRef(false);
   previewActive.current = Boolean(streetRoute);
@@ -119,7 +120,9 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
   journeyActiveRef.current = journeyActive;
   const mapDiv = useRef(null);
   const map = useRef(null);
+  const [mapInstance, setMapInstance] = useState(null);
   const tiles = useRef(null);
+  const stationDots = useRef([]);
   const stations = useRef({});
   const selectedMarker = useRef(null);
   const onSelect = useRef(onSelectStation);
@@ -141,6 +144,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       maxBounds: NYC_BOUNDS, maxBoundsViscosity: 0.8, minZoom: 10,
     }).setView([40.73, -73.94], 12);
     map.current = m;
+    setMapInstance(m);
     const journeyPane = m.createPane("journeyPreview");
     journeyPane.style.zIndex = "610";
     journeyPane.style.pointerEvents = "none";
@@ -257,8 +261,8 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
         t.fallback = [lat, lon];
         measure(t);
         const where = t.previous_stop && t.previous_stop !== t.next_stop
-          ? `Between ${t.previous_stop} and ${t.next_stop}` : `At ${t.next_stop}`;
-        const tip = `${t.route} train to ${t.destination}<br>${where}<br>Next stop: ${t.next_stop} · ${t.minutes_away ? `${t.minutes_away} min` : "now"}`;
+          ? `${tr("Between ", "Entre ")}${t.previous_stop}${tr(" and ", " y ")}${t.next_stop}` : `${tr("At ", "En ")}${t.next_stop}`;
+        const tip = `${t.route}${tr(" train to ", " hacia ")}${t.destination}<br>${where}<br>${tr("Next stop: ", "Próxima parada: ")}${t.next_stop} · ${t.minutes_away ? `${t.minutes_away} min` : "now"}`;
         seen.add(id);
         const train = trains.get(id);
         const position = livePosition(t, now);
@@ -303,7 +307,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     }
 
     async function load() {
-      const routes = await getSubwayRoutes();
+      const routes = await getSubwayRoutes().catch(() => ({ type: "FeatureCollection", features: [] }));
       if (stopped) return;
       layers.current.routeLayer = L.geoJSON(routes, {
         style: (f) => ({ color: f.properties.color, weight: 4, opacity: 0.9, lineCap: "round" }),
@@ -323,16 +327,21 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
 
       const stops = await getSubwayStops();
       if (stopped) return;
+      const catalog = {};
+      stationDots.current = [];
       for (const stop of stops.features) {
         const [lon, lat] = stop.geometry.coordinates;
         const station = { ...stop.properties, lat, lon };
         stations.current[station.id] = [lat, lon];
-        L.circleMarker([lat, lon], {
+        catalog[station.id] = station;
+        const dot = L.circleMarker([lat, lon], {
           radius: stationRadius(m.getZoom()), color: "#333", weight: 1,
-          fillColor: "#fff", fillOpacity: 1, lines: station.routes.map(lineOf),
-        }).bindTooltip(station.borough ? `${station.name} · ${station.borough}` : station.name)
+          fillColor: station.ada === "1" ? "#38bdf8" : "#fff", fillOpacity: 1, lines: station.routes.map(lineOf),
+        }).bindTooltip(document.createTextNode([station.name, station.borough, station.ada === "1" ? "♿" : null].filter(Boolean).join(" · ")).textContent)
           .on("click", () => onSelect.current(station)).addTo(stationLayer);
+        stationDots.current.push({ dot, station });
       }
+      onCatalog(catalog);
       stationLayer.addTo(m);
       if (!journeyActiveRef.current && !previewActive.current && Object.keys(stations.current).length) {
         m.fitBounds(L.latLngBounds(Object.values(stations.current)), { padding: [20, 20] });
@@ -394,6 +403,10 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     selectedLineRef.current = activeLine;
     const { routeLayer, stationLayer, highlightLayer } = layers.current;
     if (!routeLayer || !stationLayer || !highlightLayer) return;
+    for (const { dot, station } of stationDots.current) {
+      if (accessible && station.ada !== "1") stationLayer.removeLayer(dot);
+      else if (!stationLayer.hasLayer(dot)) stationLayer.addLayer(dot);
+    }
     highlightLayer.clearLayers();
     routeLayer.setStyle({ opacity: activeLine ? 0.12 : 0.9 });
     stationLayer.eachLayer((dot) => {
@@ -414,7 +427,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       const bounds = L.featureGroup(highlightLayer.getLayers()).getBounds();
       map.current.flyToBounds(bounds, { padding: [30, 30], duration: 0.8 });
     }
-  }, [selectedLine, journeyActive, mapReady]);
+  }, [selectedLine, journeyActive, mapReady, accessible]);
 
   function pickLine(line) {
     if (journeyActive || streetRoute) return;
@@ -438,7 +451,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       const there = [closest.lat, closest.lon];
       L.polyline([here, there], { color: "#0ea5e9", weight: 3, dashArray: "2 8", lineCap: "round", interactive: false }).addTo(layer);
       L.marker(there, { icon: closestIcon, zIndexOffset: 800, interactive: false })
-        .bindTooltip(`Closest: ${closest.name} · ~${Math.round(closest.distance_miles * 20)} min walk`, {
+        .bindTooltip(`${tr("Closest: ", "Más cercana: ")}${closest.name} · ~${Math.round(closest.distance_miles * 20)}${tr(" min walk", " min a pie")}`, {
           permanent: true, direction: "top", offset: [0, -12], className: "closest-label",
         }).addTo(layer);
     }
@@ -471,11 +484,26 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     if (streetRoute) {
       const points = streetRoute.coordinates.map(([lon, lat]) => [lat, lon]);
       if (points.length < 2) return;
+      if (streetRoute.mode === "bus") {
+        const style = { pane: "streetPreview", renderer: streetRenderer, interactive: false };
+        let previous;
+        for (const leg of streetRoute.bus.legs) {
+          const coords = leg.coordinates.map(([lon, lat]) => [lat, lon]);
+          if (previous) L.polyline([previous, coords[0]], { ...style, color: "#475569", dashArray: "3 6" }).addTo(layer);
+          L.polyline(coords, { ...style, color: "#6d28d9", weight: 6 }).addTo(layer);
+          previous = coords.at(-1);
+        }
+        if (fitSignature.current !== streetRoute.busKey) {
+          map.current.stop().fitBounds(points, { padding: [36,36], maxZoom: 16 });
+          fitSignature.current = streetRoute.busKey;
+        }
+        return;
+      }
       const walking = streetRoute.mode === "walking";
       const style = { pane: "streetPreview", renderer: streetRenderer, interactive: false, lineCap: "round" };
       L.polyline(points, { ...style, color: "#fff", weight: 9 }).addTo(layer);
       const path = L.polyline(points, { ...style, color: walking ? "#0369a1" : streetRoute.mode === "bike" ? "#15803d" : "#b45309", weight: 6, dashArray: walking ? "4 7" : undefined }).addTo(layer);
-      for (const [point, label] of [[points[0], "Start"], [points.at(-1), "End"]]) {
+      for (const [point, label] of [[points[0], t("Start")], [points.at(-1), t("End")]]) {
         L.circleMarker(point, { pane: "streetPreview", renderer: streetRenderer, radius: 5, color: "#222", fillColor: "#fff", fillOpacity: 1 })
           .bindTooltip(label, { permanent: true, direction: "top" }).addTo(layer);
       }
@@ -511,21 +539,21 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     }
     const first = displayed[0];
     const last = displayed.at(-1);
-    labelPoint(first.points[0], `Start: ${first.from}`, "#0d9488", 7);
+    labelPoint(first.points[0], `${tr("Start: ", "Origen: ")}${first.from}`, "#0d9488", 7);
     for (let i = 1; i < displayed.length; i++) {
       const prev = displayed[i - 1];
       const next = displayed[i];
       if (prev.kind === "ride" && next.kind === "ride") {
-        labelPoint(next.points[0], `Transfer: ${next.from}`, "#374151");
+        labelPoint(next.points[0], `${tr("Transfer: ", "Transbordo: ")}${next.from}`, "#374151");
       }
     }
-    labelPoint(last.points.at(-1), `End: ${last.to}`, "#0d9488", 7);
+    labelPoint(last.points.at(-1), `${tr("End: ", "Destino: ")}${last.to}`, "#0d9488", 7);
     const signature = JSON.stringify(displayed.map((leg) => [leg.kind, leg.line, leg.points]));
     if (signature !== fitSignature.current) {
       map.current.stop().flyToBounds(displayed.flatMap((leg) => leg.points), { padding: [60, 60], duration: 0.8, maxZoom: 16 });
       fitSignature.current = signature;
     }
-  }, [journey, streetRoute]);
+  }, [journey, streetRoute, language()]);
 
   useEffect(() => {
     if (!fullScreen) return;
@@ -542,26 +570,26 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       <style>{SELECTED_CSS}</style>
       <div className={`relative min-h-0 flex-1 ${streetRoute ? "street-preview" : journeyActive ? "journey-preview" : ""}`}>
         <div ref={mapDiv} className="relative z-0 h-full w-full" />
-        <button onClick={() => setFullScreen(!fullScreen)} title={fullScreen ? "Exit full screen (Esc)" : "Full screen map"}
+        <button onClick={() => setFullScreen(!fullScreen)} title={fullScreen ? t("Exit full screen (Esc)") : t("Full screen map")}
           className="absolute top-3 right-3 z-10 rounded-xl bg-white p-2 shadow-lg ring-1 ring-gray-200 hover:bg-gray-100 hover:shadow-xl">
           {fullScreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
         </button>
         {streetRoute && (
           <div className="absolute bottom-6 left-3 z-10 flex items-center gap-2 rounded bg-white px-2 py-1 text-xs shadow">
-            <span>{{ walking: "Walking route", bike: "Citi Bike ride" }[streetRoute.mode] ?? "Estimated taxi route"}</span>
-            <button type="button" onClick={onBackToSubway} className="rounded p-1 font-semibold underline">Back to subway</button>
+            <span>{{ walking: t("Walking route"), bus: tr("Bus route", "Ruta de autobús"), bike: t("Citi Bike ride") }[streetRoute.mode] ?? t("Estimated taxi route")}</span>
+            <button type="button" onClick={onBackToSubway} className="rounded p-1 font-semibold underline">{t("Back to subway")}</button>
           </div>
         )}
         {journeyActive && (
-          <div className="absolute top-3 left-3 z-10 rounded bg-white px-3 py-2 text-xs font-semibold shadow">Selected subway journey</div>
+          <div className="absolute top-3 left-3 z-10 rounded bg-white px-3 py-2 text-xs font-semibold shadow">{t("Selected subway journey")}</div>
         )}
         <button onClick={position ? showMeAndClosest : myLocation.status === "finding" ? undefined : myLocation.start}
-          title={position ? "Back to my location" : "Show my location and the closest station"}
+          title={position ? t("Back to my location") : t("Show my location and the closest station")}
           className={`absolute top-14 right-3 z-10 rounded-xl p-2 shadow-lg ring-1 ${myLocation.status === "on" || myLocation.status === "finding" ? "bg-sky-500 text-[#fff] ring-sky-500 hover:bg-sky-600" : "bg-white ring-gray-200 hover:bg-gray-100"}`}>
           <LocateFixed size={18} className={myLocation.status === "finding" ? "animate-pulse" : ""} />
         </button>
         {(myLocation.status === "on" || myLocation.status === "finding") && (
-          <button onClick={myLocation.stop} title="Turn off my location"
+          <button onClick={myLocation.stop} title={t("Turn off my location")}
             className="absolute top-[6.25rem] right-3 z-10 rounded-xl bg-white p-2 text-gray-600 shadow-lg ring-1 ring-gray-200 hover:bg-gray-100 hover:text-gray-900">
             <X size={18} />
           </button>
@@ -570,14 +598,14 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
           <div className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white py-1 pr-2 pl-1 shadow-lg ring-1 ring-gray-200">
             <RouteBullet route={highlighted.route} color={highlighted.color} textColor={highlighted.textColor} size="sm" />
             <span className="text-sm font-semibold whitespace-nowrap">{highlighted.route} line</span>
-            <button onClick={() => setSelectedLine(null)} title="Show every line" className="rounded-full p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900"><X size={14} /></button>
+            <button onClick={() => setSelectedLine(null)} title={t("Show every line")} className="rounded-full p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900"><X size={14} /></button>
           </div>
         )}
       </div>
       <div className="flex gap-1.5 overflow-x-auto px-3 py-2.5">
         {lines.map((line) => (
           <button key={line.route} onClick={() => pickLine(line.route)} disabled={journeyActive || Boolean(streetRoute)}
-            title={journeyActive ? `Clear the selected trip to highlight the full ${line.route} line` : `Highlight the ${line.route} line`}
+            title={journeyActive ? `${tr("Clear the selected trip to highlight the full ", "Borra el viaje para resaltar la línea ")}${line.route}${tr(" line", "")}` : `${tr("Highlight the ", "Resaltar la línea ")}${line.route}${tr(" line", "")}`}
             className={`shrink-0 rounded-full transition ${journeyActive ? journeyLines.has(line.route) ? "ring-2 ring-gray-900 ring-offset-2" : "opacity-30" : streetRoute ? "opacity-30" : selectedLine === line.route ? "scale-110 ring-2 ring-gray-900 ring-offset-2 ring-offset-white" : selectedLine ? "opacity-40 hover:opacity-100" : "hover:scale-110"}`}>
             <RouteBullet route={line.route} color={line.color} textColor={line.textColor} size="md" />
           </button>

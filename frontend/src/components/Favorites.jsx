@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 // Person 4: the list of saved stations and saved trips.
 // Click a station to see its trains, or a trip to plan it again with live trains.
 
@@ -18,9 +19,9 @@ export default function Favorites({ favorites, selectedStation, onSelect, trips,
   return (
     // Shown inside the "Saved" row in App.jsx, which gives it its title and box.
     <div>
-      <h3 className="text-sm font-semibold text-gray-500">Stations</h3>
+      <h3 className="text-sm font-semibold text-gray-500">{t("Stations")}</h3>
       {favorites.length === 0 ? (
-        <p className="text-sm text-gray-500">Pick a station and press "Save" to keep it here.</p>
+        <p className="text-sm text-gray-500">{t("Pick a station and press \"Save\" to keep it here.")}</p>
       ) : (
         <ul className="divide-y">
           {favorites.map((station) => (
@@ -44,9 +45,9 @@ export default function Favorites({ favorites, selectedStation, onSelect, trips,
         </ul>
       )}
 
-      <h3 className="mt-4 text-sm font-semibold text-gray-500">Trips</h3>
+      <h3 className="mt-4 text-sm font-semibold text-gray-500">{t("Trips")}</h3>
       {trips.length === 0 ? (
-        <p className="text-sm text-gray-500">Plan a trip and press "Save trip" to keep it here.</p>
+        <p className="text-sm text-gray-500">{t("Plan a trip and press \"Save trip\" to keep it here.")}</p>
       ) : (
         <ul className="divide-y">
           {trips.map((trip) => (
@@ -62,7 +63,7 @@ export default function Favorites({ favorites, selectedStation, onSelect, trips,
               <button
                 onClick={() => onRemoveTrip(trip)}
                 className="text-gray-400 hover:text-gray-800"
-                title="Remove this trip"
+                title={t("Remove this trip")}
               >
                 <X size={16} />
               </button>

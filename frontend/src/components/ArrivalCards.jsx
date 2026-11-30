@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 // Person 3: train arrival cards for the station you picked.
 // Refreshes every 30 seconds so the minutes count down.
 
@@ -21,7 +22,7 @@ function ArrivalCard({ train, line, alertColors }) {
           <LineStatus line={line} alertColors={alertColors} />
         </div>
         <p className="text-xl font-bold whitespace-nowrap">
-          {train.minutes_away === 0 ? "Now" : `${train.minutes_away} min`}
+          {train.minutes_away === 0 ? t("Now") : `${train.minutes_away} min`}
         </p>
       </div>
     </div>
@@ -55,7 +56,7 @@ export default function ArrivalCards({ station, isFavorite, onToggleFavorite, st
     <section className="picked rounded-2xl bg-white p-4 shadow-sm">
       <div className="mb-4 flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold tracking-wide text-gray-500 uppercase">Trains at</p>
+          <p className="text-xs font-semibold tracking-wide text-gray-500 uppercase">{t("Trains at")}</p>
           <h2 className="text-xl font-bold">{station.name}</h2>
           {station.borough && <p className="text-sm text-gray-500">{station.borough}</p>}
         </div>
@@ -64,19 +65,19 @@ export default function ArrivalCards({ station, isFavorite, onToggleFavorite, st
           className="flex shrink-0 items-center gap-1.5 rounded-xl border border-gray-300 px-3 py-1.5 text-sm font-medium hover:bg-gray-100"
         >
           <Sparkle size={14} className={isFavorite ? "fill-current" : ""} />
-          {isFavorite ? "Saved" : "Save"}
+          {isFavorite ? t("Saved") : t("Save")}
         </button>
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {!error && arrivals === null && <p className="text-sm text-gray-500">Loading trains…</p>}
-      {arrivals?.length === 0 && <p className="text-sm text-gray-500">No trains coming right now.</p>}
+      {error && <p className="text-sm text-red-600">{t(error)}</p>}
+      {!error && arrivals === null && <p className="text-sm text-gray-500">{t("Loading trains…")}</p>}
+      {arrivals?.length === 0 && <p className="text-sm text-gray-500">{t("No trains coming right now.")}</p>}
 
       {arrivals?.length > 0 && (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-1">{/* one column in the narrow side panel */}
           {directions.map((direction) => (
             <div key={direction} className="space-y-2">
-              <h3 className="text-sm font-semibold text-gray-500">{directionLabel[direction]}</h3>
+              <h3 className="text-sm font-semibold text-gray-500">{t(directionLabel[direction])}</h3>
               {arrivals
                 .filter((t) => t.direction === direction)
                 .slice(0, 3)
