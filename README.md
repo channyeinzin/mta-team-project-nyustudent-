@@ -86,3 +86,13 @@ From `backend`, run `python -m pytest -q` after initializing the database. From 
 ## Team
 
 Built at NYU by Himanika Muthukumar, Irmak Caglar, Noel Zin, Prachi Pradhan and Yingyun Zhan.
+
+### Subway accessibility, Spanish, Citi Bike and buses
+
+Run `python import_data.py` in `backend/` to refresh the subway station accessibility designations and entrance inventory. The wheelchair filter selects fully accessible origins and destinations. Transfer paths and live elevator status are unverified. Use the language button beside the theme switch to change between English and Spanish.
+
+Turn on Citi Bike docks, select a pickup, then select a return dock with a free space. The bike layer also appears when previewing a station-to-station bike ride.
+
+Run `python import_bus.py` in `backend/` before starting Flask to build the separate five-borough bus timetable. Repeat when the schedules change. The Render build runs both importers. The comparison includes the earliest scheduled bus arrival within four hours, including nearby walking connections and transfer time. To select individual bus stops, enable the bus layer and zoom in. Solid purple lines show bus rides; dotted transfer links are approximate.
+
+For live bus markers, set `MTA_BUS_TIME_API_KEY` in the backend environment (see `backend/.env.example`). Obtain the key from [MTA Bus Time](https://bustime.mta.info/wiki/Developers/Index). The bus timetable and stop selection work independently of this key.

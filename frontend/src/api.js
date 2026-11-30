@@ -64,3 +64,8 @@ export const getSubwayTrains = () => getJson("/api/subway/trains");
 
 export const getBikeDocks = () => getJson("/api/citibike/docks");
 export const getDockRide = (from, to) => getJson("/api/citibike/ride?" + new URLSearchParams({ from, to }));
+
+export const getBusStops = () => getJson("/api/bus/stops");
+export const getBusVehicles = () => getJson("/api/bus/vehicles");
+export const getBusPlan = (from, to, endpoints) =>
+  getJson("/api/bus/plan?" + new URLSearchParams({ from, to, endpoints }));

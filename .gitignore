@@ -3,6 +3,8 @@ backend/venv/
 __pycache__/
 .pytest_cache/
 backend/subway.db
+backend/bus.db
+backend/station_access.json
 
 # Node
 frontend/node_modules/

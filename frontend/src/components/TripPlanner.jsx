@@ -5,6 +5,7 @@ import { compareCommute } from "../api.js";
 import { AlertCircle, ArrowUpDown, Bike, CarFront, Footprints, LocateFixed, Sparkle } from "lucide-react";
 import RouteBullet from "./RouteBullet.jsx";
 import FastestRoute from "./FastestRoute.jsx";
+import BusPlanner from "./BusPlanner.jsx";
 import StationInput from "./StationInput.jsx";
 import { AlertText } from "./StatusDashboard.jsx";
 
@@ -218,9 +219,13 @@ export default function TripPlanner({ accessible, selectedRoute, options, onSele
         </details>
       )}
 
+      {validTrip && <section className="mt-4 border-t border-gray-200 pt-3">
+        <h3 className="mb-1 font-bold">{t("Compare")}</h3>
+        <BusPlanner from={from} to={to} streetRoute={streetRoute} onStreetRoute={onStreetRoute} />
+      </section>}
       {comparison && (
         <section className="mt-4 border-t border-gray-200 pt-3 text-sm">
-          <h3 className="mb-1 font-bold">{t("Compare")}</h3>
+
           <div className="flex items-center gap-2 py-2">
             <Footprints size={16} aria-hidden="true" />
             <div className="flex-1"><b>{t("Walk")}</b><p>{walking?.available

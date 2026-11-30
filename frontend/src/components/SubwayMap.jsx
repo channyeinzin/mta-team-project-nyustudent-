@@ -6,6 +6,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { LocateFixed, Maximize2, Minimize2, X } from "lucide-react";
 import { getSubwayRoutes, getSubwayStops, getSubwayTrains } from "../api.js";
+import BusMap from "./BusMap.jsx";
 import BikeDocks from "./BikeDocks.jsx";
 import RouteBullet from "./RouteBullet.jsx";
 
@@ -121,6 +122,7 @@ export default function SubwayMap({ accessible, onCatalog, selectedStation, onSe
   journeyActiveRef.current = journeyActive;
   const mapDiv = useRef(null);
   const map = useRef(null);
+  const [mapInstance, setMapInstance] = useState(null);
   const tiles = useRef(null);
   const stationDots = useRef([]);
   const stations = useRef({});
@@ -144,6 +146,7 @@ export default function SubwayMap({ accessible, onCatalog, selectedStation, onSe
       maxBounds: NYC_BOUNDS, maxBoundsViscosity: 0.8, minZoom: 10,
     }).setView([40.73, -73.94], 12);
     map.current = m;
+    setMapInstance(m);
     const journeyPane = m.createPane("journeyPreview");
     journeyPane.style.zIndex = "610";
     journeyPane.style.pointerEvents = "none";
@@ -483,6 +486,21 @@ export default function SubwayMap({ accessible, onCatalog, selectedStation, onSe
     if (streetRoute) {
       const points = streetRoute.coordinates.map(([lon, lat]) => [lat, lon]);
       if (points.length < 2) return;
+      if (streetRoute.mode === "bus") {
+        const style = { pane: "streetPreview", renderer: streetRenderer, interactive: false };
+        let previous;
+        for (const leg of streetRoute.bus.legs) {
+          const coords = leg.coordinates.map(([lon, lat]) => [lat, lon]);
+          if (previous) L.polyline([previous, coords[0]], { ...style, color: "#475569", dashArray: "3 6" }).addTo(layer);
+          L.polyline(coords, { ...style, color: "#6d28d9", weight: 6 }).addTo(layer);
+          previous = coords.at(-1);
+        }
+        if (fitSignature.current !== streetRoute.busKey) {
+          map.current.stop().fitBounds(points, { padding: [36,36], maxZoom: 16 });
+          fitSignature.current = streetRoute.busKey;
+        }
+        return;
+      }
       const walking = streetRoute.mode === "walking";
       const style = { pane: "streetPreview", renderer: streetRenderer, interactive: false, lineCap: "round" };
       L.polyline(points, { ...style, color: "#fff", weight: 9 }).addTo(layer);
@@ -552,7 +570,8 @@ export default function SubwayMap({ accessible, onCatalog, selectedStation, onSe
   return (
     <section className={`flex flex-col overflow-hidden bg-white shadow-sm ${fullScreen ? "fixed inset-0 z-40" : "h-full rounded-2xl"}`}>
       <style>{SELECTED_CSS}</style>
-      <BikeDocks key={tripKey} map={mapReady ? map.current : null} streetRoute={streetRoute} onStreetRoute={onStreetRoute} />
+      <BusMap key={"bus" + tripKey} map={mapInstance} streetRoute={streetRoute} onStreetRoute={onStreetRoute} />
+      <BikeDocks key={tripKey} map={mapInstance} streetRoute={streetRoute} onStreetRoute={onStreetRoute} />
       <div className={`relative min-h-0 flex-1 ${streetRoute ? "street-preview" : journeyActive ? "journey-preview" : ""}`}>
         <div ref={mapDiv} className="relative z-0 h-full w-full" />
         <button onClick={() => setFullScreen(!fullScreen)} title={fullScreen ? t("Exit full screen (Esc)") : t("Full screen map")}
@@ -561,7 +580,7 @@ export default function SubwayMap({ accessible, onCatalog, selectedStation, onSe
         </button>
         {streetRoute && (
           <div className="absolute bottom-6 left-3 z-10 flex items-center gap-2 rounded bg-white px-2 py-1 text-xs shadow">
-            <span>{{ walking: t("Walking route"), bike: t("Citi Bike ride") }[streetRoute.mode] ?? t("Estimated taxi route")}</span>
+            <span>{{ walking: t("Walking route"), bus: tr("Bus route", "Ruta de autobús"), bike: t("Citi Bike ride") }[streetRoute.mode] ?? t("Estimated taxi route")}</span>
             <button type="button" onClick={onBackToSubway} className="rounded p-1 font-semibold underline">{t("Back to subway")}</button>
           </div>
         )}

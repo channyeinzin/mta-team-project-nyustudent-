@@ -31,6 +31,7 @@ Notes:
 import os
 import taxi
 import citibike
+import buses
 import time
 import routing
 import requests
@@ -43,6 +44,7 @@ import dijkstra
 import mta
 
 app = Flask(__name__)
+app.register_blueprint(buses.api)
 app.json.compact = True  # no extra spaces in JSON: smaller and faster to send
 
 # Allow the Vercel frontend to call this API in production.
