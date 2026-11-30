@@ -1,3 +1,5 @@
+import { getBrowserWeather } from "./weatherClient.js";
+
 // api.js — every call to the Flask backend lives here.
 // Local development uses Vite's proxy. Production uses VITE_API_BASE_URL.
 
@@ -48,14 +50,16 @@ export const compareCommute = (fromId, toId, lang = "en", includeBike = true) =>
 // FR-06: current conditions. The backend answers 503 with a usable body
 // ({ available: false, reason }) when the weather provider is down, so we read
 // the body instead of treating that as a hard failure.
-export const getWeather = async (lat, lon) => {
-  const response = await fetch(apiUrl("/api/weather?lat=" + lat + "&lon=" + lon));
+const getBackendWeather = async (lat, lon) => {
+  const response = await fetch(apiUrl("/api/weather?lat=" + lat + "&lon=" + lon), { signal: AbortSignal.timeout(10000) });
   const data = await response.json();
   if (!response.ok && data.available === undefined) {
     throw new Error(data.error || "Weather unavailable");
   }
   return data;
 };
+
+export const getWeather = (lat, lon) => getBrowserWeather(lat, lon, getBackendWeather);
 
 // Map data (GeoJSON)
 export const getSubwayRoutes = () => getJson("/api/subway/routes");
