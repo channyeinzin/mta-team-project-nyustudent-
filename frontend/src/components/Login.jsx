@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 // Person 4: sign up, log in and log out with Firebase Authentication
 // (email + password).
 
@@ -11,11 +12,11 @@ import { auth } from "../firebase.js";
 
 // Firebase error codes -> messages people understand.
 const ERROR_MESSAGES = {
-  "auth/invalid-email": "That email doesn't look right.",
-  "auth/invalid-credential": "Wrong email or password.",
-  "auth/email-already-in-use": "There's already an account with this email. Log in instead.",
-  "auth/weak-password": "Password needs at least 6 characters.",
-  "auth/missing-password": "Enter a password.",
+  "auth/invalid-email": t("That email doesn't look right."),
+  "auth/invalid-credential": t("Wrong email or password."),
+  "auth/email-already-in-use": t("There's already an account with this email. Log in instead."),
+  "auth/weak-password": t("Password needs at least 6 characters."),
+  "auth/missing-password": t("Enter a password."),
 };
 
 export default function Login({ user }) {
@@ -31,9 +32,7 @@ export default function Login({ user }) {
     return (
       <div className="flex items-center gap-3 text-sm">
         <span className="hidden text-gray-600 sm:inline">{user.email}</span>
-        <button onClick={() => signOut(auth)} className="rounded-xl border border-gray-300 px-3 py-1.5 hover:bg-gray-100">
-          Log out
-        </button>
+        <button onClick={() => signOut(auth)} className="rounded-xl border border-gray-300 px-3 py-1.5 hover:bg-gray-100"> {t("Log out")} </button>
       </div>
     );
   }
@@ -55,9 +54,7 @@ export default function Login({ user }) {
 
   return (
     <div className="relative">
-      <button onClick={() => setOpen(!open)} className="rounded-xl bg-gray-900 px-4 py-1.5 text-sm text-white hover:bg-gray-700">
-        Log in
-      </button>
+      <button onClick={() => setOpen(!open)} className="rounded-xl bg-gray-900 px-4 py-1.5 text-sm text-white hover:bg-gray-700"> {t("Log in")} </button>
 
       {open && (
         <form
@@ -71,28 +68,24 @@ export default function Login({ user }) {
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="Email"
+            placeholder={t("Email")}
             className="w-full rounded-xl border border-gray-300 px-3 py-2"
           />
           <input
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password"
+            placeholder={t("Password")}
             className="w-full rounded-xl border border-gray-300 px-3 py-2"
           />
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p className="text-sm text-red-600">{t(error)}</p>}
           <div className="flex gap-2">
-            <button type="submit" className="flex-1 rounded-xl bg-gray-900 py-2 text-white hover:bg-gray-700">
-              Log in
-            </button>
+            <button type="submit" className="flex-1 rounded-xl bg-gray-900 py-2 text-white hover:bg-gray-700"> {t("Log in")} </button>
             <button
               type="button"
               onClick={() => submit("signup")}
               className="flex-1 rounded-xl border border-gray-300 py-2 hover:bg-gray-100"
-            >
-              Sign up
-            </button>
+            > {t("Sign up")} </button>
           </div>
         </form>
       )}

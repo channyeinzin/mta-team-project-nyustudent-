@@ -38,9 +38,9 @@ export const getFastestRoute = (fromId, toId) =>
   getJson(`/api/route?from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`);
 
 // FR-04/FR-05: subway vs taxi vs walking for the same journey.
-export const compareCommute = (fromId, toId) =>
+export const compareCommute = (fromId, toId, lang = "en") =>
   getJson(
-    `/api/commute/compare?from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`
+    `/api/commute/compare?lang=${lang}&from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`
   );
 
 // FR-06: current conditions. The backend answers 503 with a usable body

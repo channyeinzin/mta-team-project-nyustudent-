@@ -354,6 +354,7 @@ def get_status(route_ids):
                                    if e["route_id"] is None and e["stop_id"]]
             result[route]["alerts"].append({
                 "id": entity.get("id"), "type": alert_type, "text": text,
+                "text_es": next((item.get("text") for item in texts if item.get("language", "").startswith("es")), None),
                 "updated_at": mercury.get("updated_at"), "affected_entities": route_entities,
             })
             if STATUS_ORDER.index(status) < STATUS_ORDER.index(result[route]["status"]):

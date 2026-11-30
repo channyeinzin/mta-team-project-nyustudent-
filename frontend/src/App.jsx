@@ -1,8 +1,9 @@
+import { t, useLanguage, toggleLanguage } from "./i18n.js";
 // App.jsx — Person 5: puts everyone's parts together into one page.
 
 import { useEffect, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
-import { Accessibility, Activity, CloudSun, Moon, Sparkle, Sun, TrainFront } from "lucide-react";
+import { Languages, Accessibility, Activity, CloudSun, Moon, Sparkle, Sun, TrainFront } from "lucide-react";
 import { auth } from "./firebase.js";
 import { getFastestRoute, getRoutes } from "./api.js";
 import useFavorites from "./useFavorites.js";
@@ -19,6 +20,7 @@ import Collapsible from "./components/Collapsible.jsx";
 import WeatherCard from "./components/WeatherCard.jsx";
 
 export default function App() {
+  const locale = useLanguage();
   const [user, setUser] = useState(null);
   const [from, setFrom] = useState(null);
   const [to, setTo] = useState(null);
@@ -133,10 +135,16 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               onClick={toggleTheme}
-              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? t("Switch to light mode") : t("Switch to dark mode")}
               className="rounded-xl border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-100"
             >
               {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            <button type="button" onClick={toggleLanguage} lang={locale === "en" ? "es" : "en"}
+              title={locale === "en" ? "Cambiar a español" : "Switch to English"}
+              aria-label={locale === "en" ? "Cambiar a español" : "Switch to English"}
+              className="flex items-center gap-1 rounded-xl border border-gray-300 px-2 py-1.5 text-sm">
+              <Languages size={18} aria-hidden="true" />{locale === "en" ? "ES" : "EN"}
             </button>
             <Login user={user} />
           </div>
@@ -161,16 +169,15 @@ export default function App() {
           <section className="rounded-2xl bg-white p-4 shadow-sm">
             <label className="flex items-center gap-2 font-semibold">
               <input type="checkbox" checked={accessible} onChange={(e) => changeAccess(e.target.checked)} />
-              <Accessibility size={19} aria-hidden="true" /> Fully accessible subway stations only
-            </label>
-            {accessible && <p className="mt-1 text-xs" role="status">Applies to start and destination. Transfers and current elevator service are unverified.</p>}
-            {accessible && !Object.values(catalog).some((s) => s.ada === "1") && <p role="status">Station accessibility data unavailable or loading.</p>}
+              <Accessibility size={19} aria-hidden="true" /> {t("Fully accessible subway stations only")} </label>
+            {accessible && <p className="mt-1 text-xs" role="status">{t("Applies to start and destination. Transfers and current elevator service are unverified.")}</p>}
+            {accessible && !Object.values(catalog).some((s) => s.ada === "1") && <p role="status">{t("Station accessibility data unavailable or loading.")}</p>}
           </section>
           <TripPlanner accessible={accessible}
             selectedRoute={selectedRoute}
             options={options}
             onSelectRoute={selectRoute}
-            selectionNotice={selectionNotice}
+            selectionNotice={t(selectionNotice)}
             streetRoute={streetRoute}
             onStreetRoute={setStreetRoute}
             from={from}
@@ -196,7 +203,7 @@ export default function App() {
             />
           )}
 
-          <Collapsible title="Saved" icon={<Sparkle size={18} />}>
+          <Collapsible title={t("Saved")} icon={<Sparkle size={18} />}>
             <Favorites
               favorites={favorites.filter(eligible)}
               selectedStation={from}
@@ -211,11 +218,11 @@ export default function App() {
             />
           </Collapsible>
 
-          <Collapsible title="Line status" icon={<Activity size={18} />}>
+          <Collapsible title={t("Line status")} icon={<Activity size={18} />}>
             <StatusDashboard bare />
           </Collapsible>
 
-          <Collapsible title="Weather" icon={<CloudSun size={18} />}>
+          <Collapsible title={t("Weather")} icon={<CloudSun size={18} />}>
             <WeatherCard station={shown} bare />
           </Collapsible>
         </div>

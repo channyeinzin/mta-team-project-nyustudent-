@@ -298,7 +298,7 @@ def compare_commute():
     # --- Walking route ---
     try:
         walking = routing.get_route(
-            start, end, "foot-walking"
+            start, end, "foot-walking", **({"language": "es"} if request.args.get("lang") == "es" else {})
         )
 
         walking["available"] = True

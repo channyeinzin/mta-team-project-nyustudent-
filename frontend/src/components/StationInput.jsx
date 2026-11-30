@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 // A text box that suggests stations as you type. Shared by the trip planner
 // and the commute comparison, so both pick stations the same way.
 
@@ -48,7 +49,7 @@ export default function StationInput({ label, station, onChange, routeColors, ac
                 <RouteBullet key={r} route={r} size="sm" {...routeColors[r]} />
               ))}
             </span>
-            <button onClick={() => onChange(null)} className="shrink-0 text-gray-400 hover:text-gray-800" title="Clear">
+            <button onClick={() => onChange(null)} className="shrink-0 text-gray-400 hover:text-gray-800" title={t("Clear")}>
               <X size={16} />
             </button>
           </div>
@@ -57,7 +58,7 @@ export default function StationInput({ label, station, onChange, routeColors, ac
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Station name"
+            placeholder={t("Station name")}
             className="min-w-0 flex-1 rounded-xl border border-gray-300 px-3 py-2 outline-none focus:border-gray-800"
           />
         )}
