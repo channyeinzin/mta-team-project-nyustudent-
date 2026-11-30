@@ -141,16 +141,82 @@ def _served_stops(trip, now):
         yield stop.stop_id, arrival, max(arrival, departure)
 
 
+MIN_SEGMENT_SECONDS = 30   # shortest believable ride between two stations
+MAX_SEGMENT_SECONDS = 600  # longest (e.g. the A over Broad Channel)
+STOPPED_AT = gtfs_realtime_pb2.VehiclePosition.STOPPED_AT
+
+
+def _served(stop):
+    # GTFS-RT StopTimeUpdate.SKIPPED and NO_DATA are not real stops for this trip.
+    return stop.schedule_relationship not in (1, 2)
+
+
+def _segment_times(trips):
+    """Learn from every live train how the stations connect.
+
+    The MTA feeds drop stops a train has already passed, so a train only tells
+    us where it is GOING. But trains further back on the same line still list
+    those stops, e.g. "... L02 at 10:00, L01 at 10:02". From that we learn: on
+    the L, the stop before L01 is L02, and the ride takes about 2 minutes.
+
+    Returns {(route, platform id): (previous platform id, typical seconds)}.
+    Platform ids keep their N/S ending, so each direction is learned separately.
+    """
+    seen = {}  # (route, platform) -> {previous platform: [seconds, ...]}
+    for trip in trips:
+        stops = [s for s in trip.stop_time_update if _served(s)]
+        for before, after in zip(stops, stops[1:]):
+            leave = before.departure.time or before.arrival.time
+            arrive = after.arrival.time or after.departure.time
+            if leave and arrive and arrive > leave:
+                key = (trip.trip.route_id, after.stop_id)
+                seen.setdefault(key, {}).setdefault(before.stop_id, []).append(arrive - leave)
+
+    result = {}
+    for key, previous in seen.items():
+        # If trains disagree (rare: reroutes), trust the most common answer.
+        prev_stop, durations = max(previous.items(), key=lambda item: len(item[1]))
+        durations.sort()
+        result[key] = (prev_stop, durations[len(durations) // 2])  # median
+    return result
+
+
+def _vehicle_status(feeds):
+    """{trip id: (status, platform id)} from the feeds' vehicle entities."""
+    statuses = {}
+    for feed in feeds:
+        for entity in feed.entity:
+            if entity.HasField("vehicle") and entity.vehicle.trip.trip_id:
+                v = entity.vehicle
+                statuses[v.trip.trip_id] = (v.current_status, v.stop_id)
+    return statuses
+
+
 def get_trains(stations_by_id, routes=None):
-    """Represent each train at its next served stop, not an actual GPS position."""
+    """Every running train, with the stretch of track it is on right now.
+
+    Each train gets:
+      lat/lon            its next served station (where it will be at arrival_time)
+      from_lat/from_lon  the station it just left (None if we couldn't tell)
+      depart_time        when it left that station (Unix seconds)
+      arrival_time       when it reaches the next station (Unix seconds)
+
+    The map slides the train from "from" to "next" between those two times, so
+    trains move smoothly instead of jumping from station to station. This is an
+    estimate from predicted arrival times, not an actual GPS position.
+    """
     now = time.time()
-    trains = []
+    feeds = _load_feeds(routes)
+    trips = [t for t in _active_trips(feeds) if not routes or t.trip.route_id in routes]
+    segments = _segment_times(trips)
+    vehicles = _vehicle_status(feeds)
     skipped = _current_skipped_stops()
-    for trip in _active_trips(_load_feeds(routes)):
-        if routes and trip.trip.route_id not in routes:
-            continue
+    trains = []
+
+    for trip in trips:
+        route = trip.trip.route_id
         upcoming = [(platform, arrival, departure) for platform, arrival, departure in _served_stops(trip, now)
-                    if (trip.trip.route_id, _station_id(platform), _direction(platform)) not in skipped]
+                    if (route, _station_id(platform), _direction(platform)) not in skipped]
         if not upcoming:
             continue
         platform, arrival, departure = upcoming[0]
@@ -158,12 +224,43 @@ def get_trains(stations_by_id, routes=None):
         last_stop = stations_by_id.get(_station_id(upcoming[-1][0]))
         if not next_stop:
             continue
+
+        # Where did it come from, and when did it leave?
+        served = [s for s in trip.stop_time_update if _served(s)]
+        index = next((i for i, s in enumerate(served) if s.stop_id == platform), 0)
+        prev_platform, depart_time = None, None
+        if index > 0:
+            # Best case: the feed still lists the stop it just left.
+            before = served[index - 1]
+            prev_platform = before.stop_id
+            depart_time = before.departure.time or before.arrival.time
+        elif (route, platform) in segments:
+            # Otherwise: learn it from the trains behind this one.
+            prev_platform, seconds = segments[(route, platform)]
+            depart_time = arrival - seconds
+        if depart_time is not None:
+            ride = min(max(arrival - depart_time, MIN_SEGMENT_SECONDS), MAX_SEGMENT_SECONDS)
+            depart_time = arrival - ride
+        prev_station = stations_by_id.get(_station_id(prev_platform)) if prev_platform else None
+
+        # The vehicle feed can say a train is still sitting at a station.
+        status, at_platform = vehicles.get(trip.trip.trip_id, (None, None))
+        if status == STOPPED_AT and at_platform == platform:
+            prev_station, depart_time = next_stop, arrival  # parked at the next stop
+        elif status == STOPPED_AT and prev_platform and at_platform == prev_platform and depart_time:
+            depart_time = max(depart_time, now)  # hasn't left yet
+
         trains.append({
-            "trip_id": trip.trip.trip_id, "route": trip.trip.route_id,
+            "trip_id": trip.trip.trip_id, "route": route,
             "direction": _direction(platform), "next_stop": next_stop["name"],
             "destination": last_stop["name"] if last_stop else None,
             "minutes_away": max(0, round((arrival - now) / 60)),
             "lat": next_stop["lat"], "lon": next_stop["lon"],
+            "from_stop": prev_station["name"] if prev_station else None,
+            "from_lat": prev_station["lat"] if prev_station else None,
+            "from_lon": prev_station["lon"] if prev_station else None,
+            "depart_time": depart_time if prev_station else None,
+            "arrival_time": arrival,
         })
     return trains
 
