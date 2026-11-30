@@ -436,7 +436,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       const walking = streetRoute.mode === "walking";
       const style = { pane: "streetPreview", renderer: streetRenderer, interactive: false, lineCap: "round" };
       L.polyline(points, { ...style, color: "#fff", weight: 9 }).addTo(layer);
-      const path = L.polyline(points, { ...style, color: walking ? "#0369a1" : "#b45309", weight: 6, dashArray: walking ? "4 7" : undefined }).addTo(layer);
+      const path = L.polyline(points, { ...style, color: walking ? "#0369a1" : streetRoute.mode === "bike" ? "#15803d" : "#b45309", weight: 6, dashArray: walking ? "4 7" : undefined }).addTo(layer);
       for (const [point, label] of [[points[0], "Start"], [points.at(-1), "End"]]) {
         L.circleMarker(point, { pane: "streetPreview", renderer: streetRenderer, radius: 5, color: "#222", fillColor: "#fff", fillOpacity: 1 })
           .bindTooltip(label, { permanent: true, direction: "top" }).addTo(layer);
@@ -510,7 +510,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
         </button>
         {streetRoute && (
           <div className="absolute bottom-6 left-3 z-10 flex items-center gap-2 rounded bg-white px-2 py-1 text-xs shadow">
-            <span>{streetRoute.mode === "walking" ? "Walking route" : "Estimated taxi route"}</span>
+            <span>{{ walking: "Walking route", bike: "Citi Bike ride" }[streetRoute.mode] ?? "Estimated taxi route"}</span>
             <button type="button" onClick={onBackToSubway} className="rounded p-1 font-semibold underline">Back to subway</button>
           </div>
         )}

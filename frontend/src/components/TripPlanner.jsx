@@ -1,7 +1,7 @@
-// Person 4: trip planner — choose stations and show live subway, walk and taxi options.
+// Person 4: trip planner — choose stations and show live subway, walk, Citi Bike and taxi options.
 import { useEffect, useState } from "react";
 import { compareCommute } from "../api.js";
-import { AlertCircle, ArrowUpDown, CarFront, Footprints, LocateFixed, Sparkle } from "lucide-react";
+import { AlertCircle, ArrowUpDown, Bike, CarFront, Footprints, LocateFixed, Sparkle } from "lucide-react";
 import RouteBullet from "./RouteBullet.jsx";
 import FastestRoute from "./FastestRoute.jsx";
 import StationInput from "./StationInput.jsx";
@@ -100,6 +100,9 @@ export default function TripPlanner({ selectedRoute, options, onSelectRoute, sel
   const [comparisonError, setComparisonError] = useState(false);
   const walking = comparison?.walking;
   const taxi = comparison?.taxi;
+  const bike = comparison?.citibike;
+  // Fastest live subway option, so the bike row can say when riding beats it.
+  const subwayMinutes = Math.min(...(comparison?.subway?.options || []).map((o) => o.total_eta_min));
   const validTrip = from && to && from.id !== to.id;
   const stationAlerts = getStationAlerts(from, to, statusFor, selectedRoute);
   const stationAlertKeys = new Set(stationAlerts.map((alert) => alert.id || `${alert.type}:${alert.text}`));
@@ -130,7 +133,7 @@ export default function TripPlanner({ selectedRoute, options, onSelectRoute, sel
       <button type="button" aria-pressed={selected}
         className="shrink-0 rounded-lg border border-gray-300 px-3 py-1.5 font-semibold"
         onClick={() => onStreetRoute(selected ? null : { mode, coordinates })}>
-        {selected ? "Hide" : "View"} {mode === "walking" ? "walk" : "taxi"}
+        {selected ? "Hide" : "View"} {{ walking: "walk", bike: "ride" }[mode] ?? "taxi"}
       </button>
     );
   }
@@ -232,6 +235,23 @@ export default function TripPlanner({ selectedRoute, options, onSelectRoute, sel
             </ol> : <p className="text-xs">Turn-by-turn directions unavailable.</p>
           )}
           <div className="flex items-center gap-2 border-t border-gray-200 py-2">
+            <Bike size={16} aria-hidden="true" />
+            <div className="flex-1"><b>Citi Bike</b>
+              {bike?.available && bike.total_eta_min < subwayMinutes &&
+                <span className="ml-2 rounded bg-green-100 px-1.5 py-0.5 text-xs font-semibold text-green-800">Faster than subway</span>}
+              {bike?.available && taxi?.available && bike.price_usd < taxi.fare.min_usd &&
+                <span className="ml-2 rounded bg-green-100 px-1.5 py-0.5 text-xs font-semibold text-green-800">Cheaper than taxi</span>}
+              <p>{bike?.available
+                ? `About ${Math.round(bike.total_eta_min)} min · ${bike.distance_miles} mi · $${bike.price_usd.toFixed(2)}`
+                : bike?.reason || "Citi Bike estimate unavailable"}</p></div>
+            {routeButton("bike", bike?.coordinates)}
+          </div>
+          {streetRoute?.mode === "bike" && bike?.available && <p className="text-xs">
+            Pick up at {bike.pickup.name} ({bike.pickup.bikes} bikes, {bike.pickup.ebikes} e-bikes, {Math.round(bike.walk_to_dock_min)} min walk).
+            Dock at {bike.dropoff.name} ({bike.dropoff.spaces} spaces, {Math.round(bike.walk_from_dock_min)} min walk).
+            {bike.estimate_only && " Ride time estimated from distance."} {bike.price_note}.
+          </p>}
+          <div className="flex items-center gap-2 border-t border-gray-200 py-2">
             <CarFront size={16} aria-hidden="true" />
             <div className="flex-1"><b>Yellow taxi</b><p>{taxi?.available
               ? `About ${Math.round(taxi.total_eta_min)} min · $${taxi.fare.min_usd.toFixed(2)}–$${taxi.fare.max_usd.toFixed(2)} est.`
@@ -244,7 +264,7 @@ export default function TripPlanner({ selectedRoute, options, onSelectRoute, sel
           </p>}
         </section>
       )}
-      {comparisonError && <p className="mt-3 text-sm text-gray-600">Walking and taxi estimates unavailable.</p>}
+      {comparisonError && <p className="mt-3 text-sm text-gray-600">Walking, Citi Bike and taxi estimates unavailable.</p>}
     </section>
   );
 }

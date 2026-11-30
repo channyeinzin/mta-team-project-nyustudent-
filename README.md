@@ -17,6 +17,7 @@ A real-time NYC subway web app that finds your closest station, shows when your 
 | Tailwind CSS + Lucide | Styling, dark mode and icons |
 | Open-Meteo | Current weather near a station |
 | openrouteservice | Real walking routes (optional; otherwise estimated from distance) |
+| Citi Bike GBFS feed | Live bikes and free docks for the bike option (no API key needed) |
 | Browser local storage | Saved stations and trips (no account needed) |
 | Dijkstra's algorithm (`backend/dijkstra.py`) | Fastest route on a graph built from the live trains |
 | pytest | Backend tests |
@@ -29,6 +30,7 @@ A real-time NYC subway web app that finds your closest station, shows when your 
 - **Line status:** a colored dot under every train (Good Service, Delays, Suspended…), with a **Why?** button that shows the MTA's alert
 - **Fastest route (Dijkstra):** the quickest way from From to To with any number of transfers, drawn on the map
 - **Next trains:** the next departures from From to To, direct or with one transfer, plus how far the trip is on foot (miles and minutes)
+- **Citi Bike:** a dock with a free bike near your start and one with space near your end, with total time and price; tagged "Faster than subway" or "Cheaper than taxi" when it is
 - **Saved:** keep favorite stations and trips (like your daily commute) and open them with one tap
 - **Live map:** every train updates every 10 seconds; moving trains glide to their next station and glow in their line color
 - **Line highlight:** tap a line to light it up and fade everything else
