@@ -125,8 +125,12 @@ def plan_ride(start, end):
     if pickup["id"] == dropoff["id"]:
         return {"available": False, "reason": "Too close for a bike ride"}
 
-    walk_to = routing.estimate_walk(start, pickup)["total_eta_min"]
-    walk_from = routing.estimate_walk(dropoff, end)["total_eta_min"]
+    return ride_between(pickup, dropoff, start, end)
+
+
+def ride_between(pickup, dropoff, start=None, end=None):
+    walk_to = routing.estimate_walk(start, pickup)["total_eta_min"] if start else 0
+    walk_from = routing.estimate_walk(dropoff, end)["total_eta_min"] if end else 0
     ride = _ride(pickup, dropoff)
 
     return {

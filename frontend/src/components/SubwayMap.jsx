@@ -6,6 +6,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { LocateFixed, Maximize2, Minimize2, X } from "lucide-react";
 import { getSubwayRoutes, getSubwayStops, getSubwayTrains } from "../api.js";
+import BikeDocks from "./BikeDocks.jsx";
 import RouteBullet from "./RouteBullet.jsx";
 
 const DARK_TEXT_ROUTES = ["N", "Q", "R", "W"];
@@ -112,7 +113,7 @@ function stationRadius(zoom) {
   return 2;
 }
 
-export default function SubwayMap({ accessible, onCatalog, selectedStation, onSelectStation, myLocation, journey, streetRoute, onBackToSubway, theme = "light" }) {
+export default function SubwayMap({ accessible, onCatalog, selectedStation, onSelectStation, myLocation, journey, streetRoute, onBackToSubway, tripKey, onStreetRoute, theme = "light" }) {
   const journeyActive = Boolean(!streetRoute && journey?.some((leg) => leg.points?.length > 1));
   const previewActive = useRef(false);
   previewActive.current = Boolean(streetRoute);
@@ -551,6 +552,7 @@ export default function SubwayMap({ accessible, onCatalog, selectedStation, onSe
   return (
     <section className={`flex flex-col overflow-hidden bg-white shadow-sm ${fullScreen ? "fixed inset-0 z-40" : "h-full rounded-2xl"}`}>
       <style>{SELECTED_CSS}</style>
+      <BikeDocks key={tripKey} map={mapReady ? map.current : null} streetRoute={streetRoute} onStreetRoute={onStreetRoute} />
       <div className={`relative min-h-0 flex-1 ${streetRoute ? "street-preview" : journeyActive ? "journey-preview" : ""}`}>
         <div ref={mapDiv} className="relative z-0 h-full w-full" />
         <button onClick={() => setFullScreen(!fullScreen)} title={fullScreen ? t("Exit full screen (Esc)") : t("Full screen map")}

@@ -97,6 +97,28 @@ def status():
 
     return jsonify({"updated_at": int(time.time()), "lines": lines})
 
+@app.get("/api/citibike/docks")
+def bike_docks():
+    try:
+        return jsonify({"docks": citibike.get_docks()})
+    except citibike.CitiBikeError:
+        return jsonify({"error": "Dock data unavailable"}), 503
+
+
+@app.get("/api/citibike/ride")
+def bike_ride():
+    try:
+        docks = {str(d["id"]): d for d in citibike.get_docks()}
+    except citibike.CitiBikeError:
+        return jsonify({"error": "Dock data unavailable"}), 503
+    pickup, dropoff = (docks.get(request.args.get(key)) for key in ("from", "to"))
+    if not pickup or not dropoff or pickup["id"] == dropoff["id"]:
+        return jsonify({"error": "Choose two different docks"}), 400
+    if not pickup["bikes"] or not dropoff["spaces"]:
+        return jsonify({"error": "Bike or return space no longer available"}), 409
+    return jsonify(citibike.ride_between(pickup, dropoff))
+
+
 @app.get("/api/routes")
 def routes():
     return jsonify({"routes": list(ROUTES.values())})

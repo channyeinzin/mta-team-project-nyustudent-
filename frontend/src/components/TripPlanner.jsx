@@ -129,7 +129,7 @@ export default function TripPlanner({ accessible, selectedRoute, options, onSele
 
   function routeButton(mode, coordinates) {
     if (!coordinates || coordinates.length < 2) return null;
-    const selected = streetRoute?.mode === mode;
+    const selected = streetRoute?.mode === mode && !streetRoute.customDock;
     return (
       <button type="button" aria-pressed={selected}
         className="shrink-0 rounded-lg border border-gray-300 px-3 py-1.5 font-semibold"
@@ -247,7 +247,7 @@ export default function TripPlanner({ accessible, selectedRoute, options, onSele
                 : t(bike?.reason) || t("Citi Bike estimate unavailable")}</p></div>
             {routeButton("bike", bike?.coordinates)}
           </div>
-          {streetRoute?.mode === "bike" && bike?.available && <p className="text-xs"> {t("Pick up at")} {bike.pickup.name} ({bike.pickup.bikes} {t("bikes,")} {bike.pickup.ebikes} {t("e-bikes,")} {Math.round(bike.walk_to_dock_min)} {t("min walk).")} {t("Dock at")} {bike.dropoff.name} ({bike.dropoff.spaces} {t("spaces,")} {Math.round(bike.walk_from_dock_min)} {t("min walk).")} {bike.estimate_only && tr(" Ride time estimated from distance.", " Tiempo en bici estimado por distancia.")} {t(bike.price_note)}.
+          {streetRoute?.mode === "bike" && !streetRoute.customDock && bike?.available && <p className="text-xs"> {t("Pick up at")} {bike.pickup.name} ({bike.pickup.bikes} {t("bikes,")} {bike.pickup.ebikes} {t("e-bikes,")} {Math.round(bike.walk_to_dock_min)} {t("min walk).")} {t("Dock at")} {bike.dropoff.name} ({bike.dropoff.spaces} {t("spaces,")} {Math.round(bike.walk_from_dock_min)} {t("min walk).")} {bike.estimate_only && tr(" Ride time estimated from distance.", " Tiempo en bici estimado por distancia.")} {t(bike.price_note)}.
           </p>}
           <div className="flex items-center gap-2 border-t border-gray-200 py-2">
             <CarFront size={16} aria-hidden="true" />

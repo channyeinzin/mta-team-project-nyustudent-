@@ -159,6 +159,7 @@ export default function App() {
             onSelectStation={pickFromMap}
             myLocation={myLocation}
             streetRoute={streetRoute}
+            tripKey={JSON.stringify([from?.id, to?.id])} onStreetRoute={setStreetRoute}
             onBackToSubway={() => setStreetRoute(null)}
             journey={!streetRoute && selectedRoute?.found ? selectedRoute.legs : null}
             theme={theme}
