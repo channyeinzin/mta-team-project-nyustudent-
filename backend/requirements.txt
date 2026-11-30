@@ -3,3 +3,4 @@ requests==2.34.2
 gtfs-realtime-bindings==3.0.0
 protobuf==7.36.2
 pytest==9.1.1
+gunicorn==23.0.0

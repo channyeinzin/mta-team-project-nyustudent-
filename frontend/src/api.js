@@ -1,8 +1,14 @@
 // api.js — every call to the Flask backend lives here.
-// The Vite dev server forwards "/api/..." to http://localhost:5001 (see vite.config.js).
+// Local development uses Vite's proxy. Production uses VITE_API_BASE_URL.
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+
+function apiUrl(path) {
+  return API_BASE_URL + path;
+}
 
 async function getJson(url) {
-  const response = await fetch(url);
+  const response = await fetch(apiUrl(url));
   const data = await response.json();
   if (!response.ok) {
     // The backend always sends { "error": "..." } when something goes wrong.
@@ -41,7 +47,7 @@ export const compareCommute = (fromId, toId) =>
 // ({ available: false, reason }) when the weather provider is down, so we read
 // the body instead of treating that as a hard failure.
 export const getWeather = async (lat, lon) => {
-  const response = await fetch(`/api/weather?lat=${lat}&lon=${lon}`);
+  const response = await fetch(apiUrl("/api/weather?lat=" + lat + "&lon=" + lon));
   const data = await response.json();
   if (!response.ok && data.available === undefined) {
     throw new Error(data.error || "Weather unavailable");
