@@ -111,7 +111,7 @@ function stationRadius(zoom) {
   return 2;
 }
 
-export default function SubwayMap({ selectedStation, onSelectStation, myLocation, journey, streetRoute, onBackToSubway, theme = "light" }) {
+export default function SubwayMap({ accessible, onCatalog, selectedStation, onSelectStation, myLocation, journey, streetRoute, onBackToSubway, theme = "light" }) {
   const journeyActive = Boolean(!streetRoute && journey?.some((leg) => leg.points?.length > 1));
   const previewActive = useRef(false);
   previewActive.current = Boolean(streetRoute);
@@ -120,6 +120,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
   const mapDiv = useRef(null);
   const map = useRef(null);
   const tiles = useRef(null);
+  const stationDots = useRef([]);
   const stations = useRef({});
   const selectedMarker = useRef(null);
   const onSelect = useRef(onSelectStation);
@@ -323,16 +324,21 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
 
       const stops = await getSubwayStops();
       if (stopped) return;
+      const catalog = {};
+      stationDots.current = [];
       for (const stop of stops.features) {
         const [lon, lat] = stop.geometry.coordinates;
         const station = { ...stop.properties, lat, lon };
         stations.current[station.id] = [lat, lon];
-        L.circleMarker([lat, lon], {
+        catalog[station.id] = station;
+        const dot = L.circleMarker([lat, lon], {
           radius: stationRadius(m.getZoom()), color: "#333", weight: 1,
-          fillColor: "#fff", fillOpacity: 1, lines: station.routes.map(lineOf),
-        }).bindTooltip(station.borough ? `${station.name} · ${station.borough}` : station.name)
+          fillColor: station.ada === "1" ? "#38bdf8" : "#fff", fillOpacity: 1, lines: station.routes.map(lineOf),
+        }).bindTooltip(document.createTextNode([station.name, station.borough, station.ada === "1" ? "♿" : null].filter(Boolean).join(" · ")).textContent)
           .on("click", () => onSelect.current(station)).addTo(stationLayer);
+        stationDots.current.push({ dot, station });
       }
+      onCatalog(catalog);
       stationLayer.addTo(m);
       if (!journeyActiveRef.current && !previewActive.current && Object.keys(stations.current).length) {
         m.fitBounds(L.latLngBounds(Object.values(stations.current)), { padding: [20, 20] });
@@ -394,6 +400,10 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     selectedLineRef.current = activeLine;
     const { routeLayer, stationLayer, highlightLayer } = layers.current;
     if (!routeLayer || !stationLayer || !highlightLayer) return;
+    for (const { dot, station } of stationDots.current) {
+      if (accessible && station.ada !== "1") stationLayer.removeLayer(dot);
+      else if (!stationLayer.hasLayer(dot)) stationLayer.addLayer(dot);
+    }
     highlightLayer.clearLayers();
     routeLayer.setStyle({ opacity: activeLine ? 0.12 : 0.9 });
     stationLayer.eachLayer((dot) => {
@@ -414,7 +424,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
       const bounds = L.featureGroup(highlightLayer.getLayers()).getBounds();
       map.current.flyToBounds(bounds, { padding: [30, 30], duration: 0.8 });
     }
-  }, [selectedLine, journeyActive, mapReady]);
+  }, [selectedLine, journeyActive, mapReady, accessible]);
 
   function pickLine(line) {
     if (journeyActive || streetRoute) return;

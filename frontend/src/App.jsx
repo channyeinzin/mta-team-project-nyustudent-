@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
-import { Activity, CloudSun, Moon, Sparkle, Sun, TrainFront } from "lucide-react";
+import { Accessibility, Activity, CloudSun, Moon, Sparkle, Sun, TrainFront } from "lucide-react";
 import { auth } from "./firebase.js";
 import { getFastestRoute, getRoutes } from "./api.js";
 import useFavorites from "./useFavorites.js";
@@ -24,7 +24,21 @@ export default function App() {
   const [to, setTo] = useState(null);
   const [routeColors, setRouteColors] = useState({});
   const { theme, toggleTheme } = useTheme();
-  const myLocation = useMyLocation();
+  const [accessible, setAccessible] = useState(false);
+  const [catalog, setCatalog] = useState({});
+  const location = useMyLocation();
+  const eligible = (s) => !accessible || catalog[s?.id]?.ada === "1";
+  const here = location.position;
+  const distance = (s) => Math.hypot((s.lon - here.lon) * Math.cos(here.lat * Math.PI / 180), s.lat - here.lat);
+  const nearby = accessible && here ? Object.values(catalog).filter(eligible)
+    .sort((a, b) => distance(a) - distance(b)).slice(0, 5)
+    .map((s) => ({ ...s, distance_miles: distance(s) * 69 })) : location.nearby.filter(eligible);
+  const myLocation = { ...location, nearby };
+  function changeAccess(enabled) {
+    setAccessible(enabled);
+    if (enabled && catalog[from?.id]?.ada !== "1") setFrom(null);
+    if (enabled && catalog[to?.id]?.ada !== "1") setTo(null);
+  }
   const { statusFor, alertColors } = useServiceStatus();
   const { favorites, isFavorite, toggleFavorite, trips, isSavedTrip, toggleTrip } = useFavorites(user);
 
@@ -34,6 +48,7 @@ export default function App() {
   }, [nearest?.id]);
 
   function pickFromMap(station) {
+    if (!eligible(station)) return;
     if (!from) setFrom(station);
     else if (station.id !== from.id) setTo(station);
   }
@@ -131,6 +146,7 @@ export default function App() {
       <main className="mx-auto grid max-w-screen-2xl gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_420px]">
         <div className="h-[70vh] min-h-[420px] lg:sticky lg:top-4 lg:h-[calc(100vh-6rem)]">
           <SubwayMap
+            accessible={accessible} onCatalog={setCatalog}
             selectedStation={shown}
             onSelectStation={pickFromMap}
             myLocation={myLocation}
@@ -142,7 +158,15 @@ export default function App() {
         </div>
 
         <div className="space-y-4">
-          <TripPlanner
+          <section className="rounded-2xl bg-white p-4 shadow-sm">
+            <label className="flex items-center gap-2 font-semibold">
+              <input type="checkbox" checked={accessible} onChange={(e) => changeAccess(e.target.checked)} />
+              <Accessibility size={19} aria-hidden="true" /> Fully accessible subway stations only
+            </label>
+            {accessible && <p className="mt-1 text-xs" role="status">Applies to start and destination. Transfers and current elevator service are unverified.</p>}
+            {accessible && !Object.values(catalog).some((s) => s.ada === "1") && <p role="status">Station accessibility data unavailable or loading.</p>}
+          </section>
+          <TripPlanner accessible={accessible}
             selectedRoute={selectedRoute}
             options={options}
             onSelectRoute={selectRoute}
@@ -174,13 +198,13 @@ export default function App() {
 
           <Collapsible title="Saved" icon={<Sparkle size={18} />}>
             <Favorites
-              favorites={favorites}
+              favorites={favorites.filter(eligible)}
               selectedStation={from}
-              onSelect={setFrom}
-              trips={trips}
+              onSelect={(s) => setFrom(catalog[s.id] || s)}
+              trips={trips.filter((trip) => eligible(trip.from) && eligible(trip.to))}
               onOpenTrip={(trip) => {
-                setFrom(trip.from);
-                setTo(trip.to);
+                setFrom(catalog[trip.from.id] || trip.from);
+                setTo(catalog[trip.to.id] || trip.to);
               }}
               onRemoveTrip={(trip) => toggleTrip(trip.from, trip.to)}
               routeColors={routeColors}

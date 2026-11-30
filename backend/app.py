@@ -124,7 +124,7 @@ def stations():
     query = request.args.get("q", "").strip()
     if not query:
         return jsonify({"error": "Add a search, e.g. /api/stations?q=union"}), 400
-    return jsonify({"stations": database.search_stations(query)})
+    return jsonify({"stations": database.search_stations(query, accessible=request.args.get("accessible") == "1")})
 
 
 @app.get("/api/stations/nearby")
@@ -484,7 +484,7 @@ def subway_routes():
 @app.get("/api/subway/stops")
 def subway_stops():
     features = [
-        point(s["lon"], s["lat"], {"id": s["id"], "name": s["name"], "borough": s["borough"], "routes": s["routes"]})
+        point(s["lon"], s["lat"], {k: v for k, v in s.items() if k not in ("lat", "lon")})
         for s in database.get_all_stations()
     ]
     response = jsonify({"type": "FeatureCollection", "features": features})

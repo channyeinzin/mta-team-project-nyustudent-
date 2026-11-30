@@ -36,6 +36,13 @@ try:
 except (OSError, ValueError):
     SEGMENTS = {}
 
+ACCESS_PATH = os.path.join(os.path.dirname(__file__), "station_access.json")
+try:
+    with open(ACCESS_PATH) as _file:
+        ACCESS = json.load(_file)
+except (OSError, ValueError):
+    ACCESS = {}
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS routes (
     id          TEXT PRIMARY KEY,   -- "A", "1", "L", ...
@@ -140,7 +147,7 @@ def search_words(text):
     return [WORD_FORMS.get(word, word) for word in words]
 
 
-def search_stations(query, limit=10):
+def search_stations(query, limit=10, accessible=False):
     """Stations matching every word you typed, so "25th street", "25 St" and
     "25th st" all find 25 St. A word can be the start of a name word ("uni" finds
     Union Sq); stations where your words match whole words come first, so "25"
@@ -151,6 +158,8 @@ def search_stations(query, limit=10):
 
     matches = []
     for station in get_all_stations():
+        if accessible and station.get("ada") != "1":
+            continue
         name_words = search_words(station["name"])
         if all(any(word.startswith(q) for word in name_words) for q in query_words):
             exact = sum(q in name_words for q in query_words)
@@ -175,6 +184,7 @@ def station_to_dict(row):
     station = dict(row)
     station["routes"] = station["routes"].split()  # "1 2 3" -> ["1", "2", "3"]
     station["borough"] = BOROUGHS.get(station["id"])  # "Manhattan", or None if unknown
+    station.update(ACCESS.get(station["id"], {}))
     return station
 
 

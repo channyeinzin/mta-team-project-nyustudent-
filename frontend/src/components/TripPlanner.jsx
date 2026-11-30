@@ -94,7 +94,7 @@ function TripOption({ option, selected, onSelect, streetRoute }) {
   );
 }
 
-export default function TripPlanner({ selectedRoute, options, onSelectRoute, selectionNotice, streetRoute, onStreetRoute, from, to, onFromChange, onToChange, routeColors, isSavedTrip, onToggleTrip, myLocation, statusFor, alertColors }) {
+export default function TripPlanner({ accessible, selectedRoute, options, onSelectRoute, selectionNotice, streetRoute, onStreetRoute, from, to, onFromChange, onToChange, routeColors, isSavedTrip, onToggleTrip, myLocation, statusFor, alertColors }) {
   const nearest = myLocation.nearby[0] ?? null;
   const [comparison, setComparison] = useState(null);
   const [comparisonError, setComparisonError] = useState(false);
@@ -153,13 +153,13 @@ export default function TripPlanner({ selectedRoute, options, onSelectRoute, sel
       <h2 className="mb-3 text-lg font-bold">Plan a trip</h2>
 
       <div className="space-y-2">
-        <StationInput label="From" station={from} onChange={onFromChange} routeColors={routeColors}>
+        <StationInput accessible={accessible} label="From" station={from} onChange={onFromChange} routeColors={routeColors}>
           <button onClick={startFromMyLocation} title="Start from the station nearest me (GPS)"
             className="rounded-xl border border-gray-300 px-3 py-2 hover:bg-gray-100">
             <LocateFixed size={18} />
           </button>
         </StationInput>
-        <StationInput label="To" station={to} onChange={onToChange} routeColors={routeColors}>
+        <StationInput accessible={accessible} label="To" station={to} onChange={onToChange} routeColors={routeColors}>
           <button onClick={swap} title="Swap start and destination"
             className="rounded-xl border border-gray-300 px-3 py-2 hover:bg-gray-100">
             <ArrowUpDown size={18} />

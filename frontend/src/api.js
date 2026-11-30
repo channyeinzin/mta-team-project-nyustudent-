@@ -24,8 +24,8 @@ export const getRoutes = () => getJson("/api/routes");
 export const getArrivals = (stationId) =>
   getJson(`/api/arrivals?station=${encodeURIComponent(stationId)}`);
 
-export const searchStations = (query) =>
-  getJson(`/api/stations?q=${encodeURIComponent(query)}`);
+export const searchStations = (query, accessible = false) =>
+  getJson(`/api/stations?q=${encodeURIComponent(query)}&accessible=${Number(accessible)}`);
 
 export const getNearbyStations = (lat, lon) =>
   getJson(`/api/stations/nearby?lat=${lat}&lon=${lon}`);

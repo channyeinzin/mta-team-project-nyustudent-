@@ -4,9 +4,10 @@
 import { useEffect, useState } from "react";
 import { searchStations } from "../api.js";
 import { X } from "lucide-react";
+import StationAccess from "./StationAccess.jsx";
 import RouteBullet from "./RouteBullet.jsx";
 
-export default function StationInput({ label, station, onChange, routeColors, children }) {
+export default function StationInput({ label, station, onChange, routeColors, accessible, children }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
 
@@ -15,13 +16,14 @@ export default function StationInput({ label, station, onChange, routeColors, ch
       setResults([]);
       return;
     }
+    let active = true;
     const timer = setTimeout(() => {
-      searchStations(query.trim())
-        .then((data) => setResults(data.stations))
-        .catch(() => setResults([]));
+      searchStations(query.trim(), accessible)
+        .then((data) => active && setResults(data.stations))
+        .catch(() => active && setResults([]));
     }, 250);
-    return () => clearTimeout(timer);
-  }, [query]);
+    return () => { active = false; clearTimeout(timer); };
+  }, [query, accessible]);
 
   function choose(s) {
     onChange(s);
@@ -38,7 +40,7 @@ export default function StationInput({ label, station, onChange, routeColors, ch
           // name shrink (with "…") instead of pushing the buttons out of the box.
           <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-gray-300 px-3 py-1.5">
             <span className="min-w-0 flex-1">
-              <span className="block truncate">{station.name}</span>
+              <span className="block truncate">{station.name}</span><StationAccess station={station} />
               {station.borough && <span className="block truncate text-xs text-gray-500">{station.borough}</span>}
             </span>
             <span className="flex max-w-[45%] shrink-0 flex-wrap justify-end gap-1">
@@ -64,14 +66,14 @@ export default function StationInput({ label, station, onChange, routeColors, ch
 
       {results.length > 0 && (
         <ul className="absolute right-0 left-12 z-10 mt-1 divide-y rounded-xl border bg-white shadow-lg">
-          {results.map((s) => (
+          {results.filter((s) => !accessible || s.ada === "1").map((s) => (
             <li key={s.id}>
               <button
                 onClick={() => choose(s)}
                 className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-gray-50"
               >
                 <span>
-                  {s.name}
+                  {s.name} <StationAccess station={s} />
                   {s.borough && <span className="ml-2 text-xs text-gray-500">{s.borough}</span>}
                 </span>
                 <span className="flex gap-1">
