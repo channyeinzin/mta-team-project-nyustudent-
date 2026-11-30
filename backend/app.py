@@ -30,6 +30,7 @@ Notes:
 
 import os
 import taxi
+import citibike
 import time
 import routing
 import requests
@@ -382,6 +383,13 @@ def compare_commute():
             1
         )
 
+    # --- Citi Bike: walk to a dock, ride, walk the rest ---
+    try:
+        bike = citibike.plan_ride(start, end)
+    except citibike.CitiBikeError as error:
+        app.logger.warning("Citi Bike unavailable: %s", error)
+        bike = {"available": False, "reason": "Citi Bike data temporarily unavailable"}
+
     # --- Final comparison response ---
     return jsonify({
         "from": start,
@@ -415,6 +423,8 @@ def compare_commute():
                 else "Driving route temporarily unavailable"
             ),
         },
+
+        "citibike": bike,
 
         "updated_at": int(time.time()),
     })
