@@ -7,7 +7,8 @@ times a year. We read four files from it:
   routes.txt      the subway lines and their colors
   stops.txt       every station and its location
   trips.txt       every scheduled trip and which line it belongs to
-  stop_times.txt  every stop of every trip (used to work out which lines stop where)
+  stop_times.txt  every stop of every trip (which lines stop where, and the station
+                  before each stop, so the live map can place trains between stations)
   shapes.txt      the path of the tracks, for drawing lines on the map
   transfers.txt   where you can walk between stations to change lines
 """
@@ -69,12 +70,16 @@ def main():
     # ...and stop_times.txt tells us where each trip stops.
     # Platform IDs look like "L03N", so we cut off the N/S to get the station "L03".
     routes_at_station = {}
+    stops_of_trip = {}
     with zip_file.open("stop_times.txt") as f:
         for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
             station_id = row["stop_id"][:-1] if row["stop_id"][-1] in "NS" else row["stop_id"]
             route_id = route_of_trip.get(row["trip_id"])
             if route_id:
                 routes_at_station.setdefault(station_id, set()).add(route_id)
+                stops_of_trip.setdefault(row["trip_id"], []).append(
+                    (int(row["stop_sequence"]), row["stop_id"], row["arrival_time"], row["departure_time"])
+                )
 
     # --- stations ---
     count = 0
@@ -133,7 +138,38 @@ def main():
     conn.close()
     print(f"Done! Saved {count} stations to {database.DB_PATH}")
 
+    save_segments(stops_of_trip, route_of_trip)
     save_boroughs()
+
+
+def _seconds(clock):
+    """GTFS times can pass midnight: "25:10:00" -> 90600."""
+    hours, minutes, seconds = (int(part) for part in clock.split(":"))
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def save_segments(stops_of_trip, route_of_trip):
+    """For every platform and line, the platform a train comes from and the usual
+    ride time (median of the timetable), e.g. {"L06N": {"L": ["L08N", 120]}}.
+    The live feed only lists where a train is going next, so the map uses this to
+    place the train between the station it left and the one it's heading to."""
+    rides = {}  # (platform, route, previous platform) -> [seconds, ...]
+    for trip_id, stops in stops_of_trip.items():
+        stops.sort()
+        for (_, before, _, left), (_, platform, arrived, _) in zip(stops, stops[1:]):
+            ride = _seconds(arrived) - _seconds(left)
+            if ride > 0:
+                rides.setdefault((platform, route_of_trip[trip_id], before), []).append(ride)
+
+    # A platform can be reached from different stations (branches, express runs).
+    # Keep the most common one for each line.
+    segments = {}
+    for (platform, route, before), times in sorted(rides.items(), key=lambda item: -len(item[1])):
+        if route not in segments.setdefault(platform, {}):
+            segments[platform][route] = [before, sorted(times)[len(times) // 2]]
+    with open(database.SEGMENTS_PATH, "w") as file:
+        json.dump(segments, file, separators=(",", ":"), sort_keys=True)
+    print(f"Saved the previous station of {len(segments)} platforms to {database.SEGMENTS_PATH}")
 
 
 def save_boroughs():

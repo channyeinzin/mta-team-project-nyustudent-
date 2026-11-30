@@ -191,61 +191,98 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     }
     drawTrainsRef.current = drawTrains;
 
-    function glide(marker, to) {
-      const from = marker.getLatLng();
-      const start = performance.now();
-      // Superseded animations must not continue moving the same marker.
-      const generation = (marker.glideGeneration || 0) + 1;
-      marker.glideGeneration = generation;
-      function step(now) {
-        if (stopped || marker.glideGeneration !== generation) return;
-        if (previewActive.current) {
-          marker.pausedGlide = true;
-          return;
+    // Trains move continuously: each one knows its stretch of track from the
+    // station it left to the one it's heading to, and when it left/arrives, so every frame we place it by how much
+    // of that ride has passed. A refresh that moves a train (new prediction) is
+    // eased in over GLIDE_MS instead of jumping.
+    let clockOffset = 0; // server clock - browser clock, in ms
+    function livePosition(t, nowMs) {
+      const path = t.path;
+      if (!path || path.length < 2) return t.fallback;
+      const ride = t.arrives_at - t.left_at;
+      const serverNow = (nowMs + clockOffset) / 1000;
+      const p = ride <= 0 ? 1 : Math.min(1, Math.max(0, (serverNow - t.left_at) / ride));
+      // Walk along the track (path is [lon, lat] points) until we've covered p of it.
+      let left = t.pathLength * p;
+      for (let i = 1; i < path.length; i++) {
+        const leg = t.legs[i - 1];
+        if (left <= leg && leg > 0) {
+          const f = left / leg;
+          return [path[i - 1][1] + (path[i][1] - path[i - 1][1]) * f, path[i - 1][0] + (path[i][0] - path[i - 1][0]) * f];
         }
-        const t = Math.min(1, (now - start) / GLIDE_MS);
-        const e = easeInOut(t);
-        marker.setLatLng([from.lat + (to[0] - from.lat) * e, from.lng + (to[1] - from.lng) * e]);
-        if (t < 1) requestAnimationFrame(step);
+        left -= leg;
       }
-      requestAnimationFrame(step);
+      return [path.at(-1)[1], path.at(-1)[0]];
+    }
+    function measure(t) {
+      // 0.76: a degree of longitude is shorter than a degree of latitude in NYC.
+      t.legs = (t.path || []).slice(1).map(([lon, lat], i) => Math.hypot((lon - t.path[i][0]) * 0.76, lat - t.path[i][1]));
+      t.pathLength = t.legs.reduce((sum, leg) => sum + leg, 0);
     }
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let frame;
+    let lastMove = 0;
+    function tick() {
+      frame = requestAnimationFrame(tick);
+      if (stopped || previewActive.current) return;
+      const now = Date.now();
+      // Zoomed out, a train moves less than a pixel per frame: fewer updates are enough.
+      const zoom = m.getZoom();
+      const every = reduceMotion ? 1000 : zoom >= 14 ? 0 : zoom >= 12 ? 100 : 250;
+      if (now - lastMove < every) return;
+      lastMove = now;
+      const view = m.getBounds().pad(0.3);
+      for (const train of trains.values()) {
+        let [lat, lon] = livePosition(train.props, now);
+        const blend = train.blend;
+        if (blend) {
+          const e = easeInOut(Math.min(1, (now - blend.start) / GLIDE_MS));
+          lat = blend.from.lat + (lat - blend.from.lat) * e;
+          lon = blend.from.lng + (lon - blend.from.lng) * e;
+          if (e >= 1) train.blend = null;
+        }
+        if (blend || view.contains([lat, lon])) train.marker.setLatLng([lat, lon]);
+      }
+    }
+    frame = requestAnimationFrame(tick);
 
     function updateTrains(data) {
+      if (data.updated_at) clockOffset = data.updated_at * 1000 - Date.now();
+      const now = Date.now();
       const seen = new Set();
       data.features.forEach((f, i) => {
         const t = f.properties;
         const id = t.trip_id || `${t.route}-${i}`;
         const [lon, lat] = f.geometry.coordinates;
-        const tip = `${t.route} train to ${t.destination}<br>Next stop: ${t.next_stop}`;
+        t.fallback = [lat, lon];
+        measure(t);
+        const where = t.previous_stop && t.previous_stop !== t.next_stop
+          ? `Between ${t.previous_stop} and ${t.next_stop}` : `At ${t.next_stop}`;
+        const tip = `${t.route} train to ${t.destination}<br>${where}<br>Next stop: ${t.next_stop} · ${t.minutes_away ? `${t.minutes_away} min` : "now"}`;
         seen.add(id);
         const train = trains.get(id);
+        const position = livePosition(t, now);
         if (!train) {
-          const marker = L.marker([lat, lon], { icon: iconFor(t, "train-in"), zIndexOffset: zIndexFor(t) })
+          const marker = L.marker(position, { icon: iconFor(t, "train-in"), zIndexOffset: zIndexFor(t) })
             .bindTooltip(tip).addTo(trainLayer);
-          trains.set(id, { marker, props: t, target: [lat, lon] });
+          trains.set(id, { marker, props: t, blend: null });
           return;
         }
+        const arrived = train.props.next_stop !== t.next_stop;
         train.props = t;
         train.marker.setTooltipContent(tip);
-        if (train.marker.pausedGlide) {
-          train.marker.setLatLng([lat, lon]);
-          train.marker.pausedGlide = false;
-          train.target = [lat, lon];
+        if (arrived) train.marker.setIcon(iconFor(t, "train-moved"));
+        const current = train.marker.getLatLng();
+        const jump = current.distanceTo(position);
+        if (reduceMotion || jump > 3000 || previewActive.current) {
+          train.blend = null;
+          train.marker.setLatLng(position);
+        } else if (jump > 5) {
+          train.blend = { from: current, start: now };
         }
-        if (train.target[0] === lat && train.target[1] === lon) return;
-        train.target = [lat, lon];
-        train.marker.setIcon(iconFor(t, "train-moved"));
-        const far = train.marker.getLatLng().distanceTo([lat, lon]) > 3000;
-        if (reduceMotion || far) {
-          train.marker.glideGeneration = (train.marker.glideGeneration || 0) + 1;
-          train.marker.setLatLng([lat, lon]);
-        } else glide(train.marker, [lat, lon]);
       });
       for (const [id, { marker }] of trains) {
         if (!seen.has(id)) {
-          marker.glideGeneration = (marker.glideGeneration || 0) + 1;
           trainLayer.removeLayer(marker);
           trains.delete(id);
         }
@@ -310,6 +347,7 @@ export default function SubwayMap({ selectedStation, onSelectStation, myLocation
     return () => {
       stopped = true;
       clearInterval(timer);
+      cancelAnimationFrame(frame);
       resizeWatcher.disconnect();
       m.getContainer().removeEventListener("wheel", userMovedMap);
       m.getContainer().removeEventListener("touchstart", userMovedMap);
