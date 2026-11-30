@@ -15,7 +15,7 @@ Endpoints (all return JSON):
 Subway Map (GeoJSON):
   GET /api/subway/routes                   subway track geometry for all lines
   GET /api/subway/stops                    subway station locations
-  GET /api/subway/trains?routes=1,2,3      live trains positioned at their next stop
+  GET /api/subway/trains?routes=1,2,3      live trains, with the stretch of track each one is on
 
 Service Alerts:
   GET /api/status                          service status of every subway line
@@ -493,7 +493,13 @@ def subway_trains():
         lat, lon = train.pop("lat"), train.pop("lon")
         features.append(point(lon, lat, {**train, **with_colors(train["route"])}))
 
-    return jsonify({"type": "FeatureCollection", "updated_at": int(time.time()), "features": features})
+    # server_time lets the website correct for a computer clock that's a bit off.
+    return jsonify({
+        "type": "FeatureCollection",
+        "updated_at": int(time.time()),
+        "server_time": time.time(),
+        "features": features,
+    })
 
 
 # --- error handling: always answer with JSON, never an HTML error page ---
